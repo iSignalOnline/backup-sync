@@ -10,11 +10,26 @@ git_ssh_env
 require_backup_path
 
 cmd="${1:-}"
-case "$cmd" in pull|push) ;; *) die "usage: git-sync.sh pull|push" ;; esac
+setup=0
+case "$cmd" in
+  init) setup=1; cmd=pull ;;
+  pull|push) ;;
+  *) die "usage: git-sync.sh init|pull|push" ;;
+esac
+
+if [ "$setup" = "1" ]; then
+  printf 'Backup setup: the project code stays in this checkout.\n'
+  printf 'Backup data uses a separate checkout at: %s\n' "$REPO_DIR"
+  printf 'Backup source: GIT_REPO_URL in .env (branch: %s)\n' "$GIT_BRANCH"
+fi
 
 if [ "$cmd" = "pull" ] && [ ! -e "$REPO_DIR/.git" ]; then
   if [ -e "$REPO_DIR" ] && { [ ! -d "$REPO_DIR" ] || [ -n "$(ls -A "$REPO_DIR")" ]; }; then
     die "$REPO_DIR exists and is not an empty directory or backup checkout"
+  fi
+  if [ "$setup" = "1" ]; then
+    printf 'No backup checkout found; this is a first-time clone of the private backup, not the project.\n'
+    printf 'If SSH asks about a host key fingerprint, verify it with the Git server before accepting.\n'
   fi
   if is_dry_run; then
     printf 'DRY-RUN: clone configured backup URL, branch %s, into %s\n' "$GIT_BRANCH" "$REPO_DIR"
@@ -32,6 +47,10 @@ branch="$(git -C "$REPO_DIR" symbolic-ref --quiet --short HEAD)" \
   || die "backup checkout is on branch '$branch', expected '$GIT_BRANCH'"
 
 if [ "$cmd" = "pull" ]; then
+  if [ "$setup" = "1" ]; then
+    printf 'Backup checkout already exists; updating it from the configured backup repository.\n'
+    printf 'If SSH asks about a host key fingerprint, verify it with the Git server before accepting.\n'
+  fi
   if is_dry_run; then
     printf 'DRY-RUN: pull --rebase from configured backup URL, branch %s, in %s\n' "$GIT_BRANCH" "$REPO_DIR"
     exit 0

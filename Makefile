@@ -27,8 +27,8 @@ status: ## Show this PC, its config, repo state and pending changes
 	@$(SCRIPTS)/status.sh
 
 ##@ Setup
-backup-init: ## Clone or update the private backup checkout configured in .env
-	@$(SCRIPTS)/git-sync.sh pull
+backup-init: ## Explain and clone or update the separate private backup checkout
+	@$(SCRIPTS)/git-sync.sh init
 
 install-dep: ## Install dependencies: EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq (DRY_RUN=1)
 	@$(SCRIPTS)/install-dep.sh

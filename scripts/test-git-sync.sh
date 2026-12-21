@@ -8,6 +8,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
 cp "$project/scripts/"{lib.sh,git-sync.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
+cp "$project/Makefile" "$tmp/project/"
 cp "$project/config/common.yaml" "$tmp/project/config/"
 cp "$project/config/machines/example.yaml" "$tmp/project/config/machines/"
 
@@ -21,9 +22,19 @@ git clone -q --bare "$tmp/seed" "$tmp/private.git"
 git clone -q --bare "$tmp/seed" "$tmp/decoy.git"
 initial="$(git -C "$tmp/seed" rev-parse HEAD)"
 
-printf 'GIT_REPO_URL=%s\nGIT_BRANCH=main\n' "$tmp/private.git" > "$tmp/project/.env"
-"$tmp/project/scripts/git-sync.sh" pull
 backup="$tmp/project/.backup-repo"
+printf 'GIT_REPO_URL=ssh://user:secret@example.invalid/repo\nGIT_BRANCH=main\n' > "$tmp/project/.env"
+output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1)"
+[[ "$output" == *"separate checkout at: $backup"* ]]
+[[ "$output" == *"first-time clone of the private backup"* ]]
+[[ "$output" == *"verify it with the Git server before accepting"* ]]
+[[ "$output" == *"DRY-RUN:"* ]]
+[[ "$output" != *"secret"* ]]
+[ ! -e "$backup" ]
+
+printf 'GIT_REPO_URL=%s\nGIT_BRANCH=main\n' "$tmp/private.git" > "$tmp/project/.env"
+output="$(make --no-print-directory -C "$tmp/project" backup-init)"
+[[ "$output" == *"first-time clone of the private backup"* ]]
 git -C "$backup" config user.name test
 git -C "$backup" config user.email test@example.invalid
 git -C "$backup" remote set-url origin "$tmp/decoy.git"
@@ -47,7 +58,9 @@ printf 'from another PC\n' > "$tmp/seed/state/from-other-pc"
 git -C "$tmp/seed" add state/from-other-pc
 git -C "$tmp/seed" commit -qm 'another PC'
 git -C "$tmp/seed" push -q "$tmp/private.git" main
-"$tmp/project/scripts/git-sync.sh" pull
+output="$(make --no-print-directory -C "$tmp/project" backup-init)"
+[[ "$output" == *"Backup checkout already exists; updating it"* ]]
+[[ "$output" == *"verify it with the Git server before accepting"* ]]
 [ "$(git -C "$backup" rev-parse HEAD)" = "$(git --git-dir="$tmp/private.git" rev-parse main)" ]
 [ -f "$backup/state/from-other-pc" ]
 

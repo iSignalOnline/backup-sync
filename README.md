@@ -43,6 +43,12 @@ If `REPO_DIR` is set in `.env`, use that path instead of
 dedicated checkout, not the project checkout. A relative path is
 relative to the project directory.
 
+`make backup-init` clones the private backup repository separately from
+the project code on its first run; later runs update that backup checkout.
+If SSH asks you to accept a host key fingerprint, verify it against the
+Git server's published fingerprint before accepting. For GitHub, see
+[GitHub's SSH key fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+
 ### PC 2 (the machine to bring into line)
 
 ```sh
