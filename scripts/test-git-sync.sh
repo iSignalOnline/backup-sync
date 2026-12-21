@@ -5,6 +5,7 @@ set -euo pipefail
 project="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
+unset GIT_REPO_URL
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
 cp "$project/scripts/"{lib.sh,git-sync.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
@@ -23,14 +24,46 @@ git clone -q --bare "$tmp/seed" "$tmp/decoy.git"
 initial="$(git -C "$tmp/seed" rev-parse HEAD)"
 
 backup="$tmp/project/.backup-repo"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1 2>&1)"; then
+  echo "missing .env was accepted" >&2; exit 1
+fi
+[[ "$output" == *"backup is not configured: no .env found"* ]]
+: > "$tmp/project/.env"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1 2>&1)"; then
+  echo "empty .env was accepted" >&2; exit 1
+fi
+[[ "$output" == *"backup is not configured: GIT_REPO_URL is empty"* ]]
+output="$(GIT_REPO_URL="$tmp/private.git" make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1 2>&1)"
+[[ "$output" == *"GIT_REPO_URL is not set in .env; using the environment value"* ]]
+printf 'GIT_REPO_URL=   \n' > "$tmp/project/.env"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1 2>&1)"; then
+  echo "blank backup URL was accepted" >&2; exit 1
+fi
+[[ "$output" == *"backup is not configured: GIT_REPO_URL is empty"* ]]
+printf 'GIT_REPO_URL=git@github.com:YOURNAME/rocky-sync-state.git\n' > "$tmp/project/.env"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1 2>&1)"; then
+  echo "example backup URL was accepted" >&2; exit 1
+fi
+[[ "$output" == *"replace the example GIT_REPO_URL"* ]]
+
 printf 'GIT_REPO_URL=ssh://user:secret@example.invalid/repo\nGIT_BRANCH=main\n' > "$tmp/project/.env"
 output="$(make --no-print-directory -C "$tmp/project" backup-init DRY_RUN=1)"
 [[ "$output" == *"separate checkout at: $backup"* ]]
 [[ "$output" == *"first-time clone of the private backup"* ]]
+[[ "$output" == *"Git will create the backup folder"* ]]
+[[ "$output" == *"make sync backs up and restores enabled data"* ]]
 [[ "$output" == *"verify it with the Git server before accepting"* ]]
 [[ "$output" == *"DRY-RUN:"* ]]
 [[ "$output" != *"secret"* ]]
+[[ "$output" != *$'\033['* ]]
 [ ! -e "$backup" ]
+
+if command -v script >/dev/null 2>&1; then
+  output="$(TERM=xterm NO_COLOR= script -q -e -c "make --no-print-directory -C $tmp/project backup-init DRY_RUN=1" /dev/null)"
+  [[ "$output" == *$'\033['* ]]
+  output="$(TERM=xterm NO_COLOR=1 script -q -e -c "make --no-print-directory -C $tmp/project backup-init DRY_RUN=1" /dev/null)"
+  [[ "$output" != *$'\033['* ]]
+fi
 
 printf 'GIT_REPO_URL=%s\nGIT_BRANCH=main\n' "$tmp/private.git" > "$tmp/project/.env"
 output="$(make --no-print-directory -C "$tmp/project" backup-init)"

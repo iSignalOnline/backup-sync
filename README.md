@@ -45,6 +45,10 @@ relative to the project directory.
 
 `make backup-init` clones the private backup repository separately from
 the project code on its first run; later runs update that backup checkout.
+It creates the backup folder if necessary, but does not itself back up or
+restore the PC: `make sync` does that using the enabled settings.
+Set `GIT_REPO_URL` in `.env` to your private repository before running it;
+the example URL is only a placeholder.
 If SSH asks you to accept a host key fingerprint, verify it against the
 Git server's published fingerprint before accepting. For GitHub, see
 [GitHub's SSH key fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
@@ -120,6 +124,7 @@ with examples, and shows this PC's machine-id hash, config file and
 
 Every target accepts `DRY_RUN=1` (preview only). `YES=1` skips
 confirmation prompts. Examples: `make sync DRY_RUN=1`, `make apply YES=1`.
+Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
 
 ## Configuration
 

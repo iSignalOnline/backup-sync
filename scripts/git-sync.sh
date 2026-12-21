@@ -18,9 +18,11 @@ case "$cmd" in
 esac
 
 if [ "$setup" = "1" ]; then
-  printf 'Backup setup: the project code stays in this checkout.\n'
-  printf 'Backup data uses a separate checkout at: %s\n' "$REPO_DIR"
-  printf 'Backup source: GIT_REPO_URL in .env (branch: %s)\n' "$GIT_BRANCH"
+  log "Backup setup: the project code stays in this checkout."
+  log "Backup data uses a separate checkout at: $REPO_DIR"
+  log "Backup source: GIT_REPO_URL in .env (branch: $GIT_BRANCH)"
+  log "This folder holds backup state, dotfiles and machine configurations."
+  log "This command prepares or updates the folder; make sync backs up and restores enabled data."
 fi
 
 if [ "$cmd" = "pull" ] && [ ! -e "$REPO_DIR/.git" ]; then
@@ -28,8 +30,9 @@ if [ "$cmd" = "pull" ] && [ ! -e "$REPO_DIR/.git" ]; then
     die "$REPO_DIR exists and is not an empty directory or backup checkout"
   fi
   if [ "$setup" = "1" ]; then
-    printf 'No backup checkout found; this is a first-time clone of the private backup, not the project.\n'
-    printf 'If SSH asks about a host key fingerprint, verify it with the Git server before accepting.\n'
+    log "No backup checkout found; this is a first-time clone of the private backup, not the project."
+    log "Git will create the backup folder by cloning the private backup repository."
+    log "If SSH asks about a host key fingerprint, verify it with the Git server before accepting."
   fi
   if is_dry_run; then
     printf 'DRY-RUN: clone configured backup URL, branch %s, into %s\n' "$GIT_BRANCH" "$REPO_DIR"
@@ -48,8 +51,8 @@ branch="$(git -C "$REPO_DIR" symbolic-ref --quiet --short HEAD)" \
 
 if [ "$cmd" = "pull" ]; then
   if [ "$setup" = "1" ]; then
-    printf 'Backup checkout already exists; updating it from the configured backup repository.\n'
-    printf 'If SSH asks about a host key fingerprint, verify it with the Git server before accepting.\n'
+    log "Backup checkout already exists; updating it from the configured backup repository."
+    log "If SSH asks about a host key fingerprint, verify it with the Git server before accepting."
   fi
   if is_dry_run; then
     printf 'DRY-RUN: pull --rebase from configured backup URL, branch %s, in %s\n' "$GIT_BRANCH" "$REPO_DIR"

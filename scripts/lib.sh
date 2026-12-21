@@ -8,9 +8,24 @@ DRY_RUN="${DRY_RUN:-0}"
 YES="${YES:-0}"
 export DRY_RUN YES
 
-log()  { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
-warn() { printf '[%s] WARNING: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2; }
-die()  { printf '[%s] ERROR: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2; exit 1; }
+use_color() { [ -t "$1" ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; }
+
+log() {
+  local color="" reset=""
+  if use_color 1; then color=$'\033[36m'; reset=$'\033[0m'; fi
+  printf '%s[%s]%s %s\n' "$color" "$(date '+%Y-%m-%d %H:%M:%S')" "$reset" "$*"
+}
+warn() {
+  local color="" reset=""
+  if use_color 2; then color=$'\033[33m'; reset=$'\033[0m'; fi
+  printf '[%s] %sWARNING:%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$color" "$reset" "$*" >&2
+}
+die() {
+  local color="" reset=""
+  if use_color 2; then color=$'\033[31m'; reset=$'\033[0m'; fi
+  printf '[%s] %sERROR:%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$color" "$reset" "$*" >&2
+  exit 1
+}
 
 is_dry_run() { [ "$DRY_RUN" = "1" ]; }
 
@@ -31,6 +46,7 @@ require_tool() {
 load_env() {
   local env_file="$PROJECT_DIR/.env" line key value
   ENV_FILE_EXISTS=0
+  ENV_REPO_URL_CONFIGURED=0
   GIT_REPO_URL="${GIT_REPO_URL:-}"
   GIT_BRANCH="${GIT_BRANCH:-main}"
   REPO_DIR="${REPO_DIR:-}"
@@ -52,6 +68,7 @@ load_env() {
         GIT_REPO_URL|GIT_BRANCH|REPO_DIR|GIT_SSH_KEY|SYNC_SCHEDULE|DRY_RUN)
           # Environment / make variables win over .env for DRY_RUN
           if [ "$key" = "DRY_RUN" ] && [ "${DRY_RUN:-0}" != "0" ]; then continue; fi
+          if [ "$key" = "GIT_REPO_URL" ]; then ENV_REPO_URL_CONFIGURED=1; fi
           printf -v "$key" '%s' "$value" ;;
         *) warn "ignoring unknown .env key: $key" ;;
       esac
@@ -80,8 +97,13 @@ require_backup_checkout() {
 
 require_env() {
   load_env
-  [ "$ENV_FILE_EXISTS" = "1" ] || die "no .env found — copy .env.example to .env and fill in GIT_REPO_URL"
-  [ -n "$GIT_REPO_URL" ] || die "GIT_REPO_URL is empty in .env"
+  [ "$ENV_FILE_EXISTS" = "1" ] || die "backup is not configured: no .env found. Copy .env.example to .env and set GIT_REPO_URL to your private backup repository"
+  [ -n "${GIT_REPO_URL//[[:space:]]/}" ] || die "backup is not configured: GIT_REPO_URL is empty. Set it in .env to your private backup repository"
+  [ "$GIT_REPO_URL" != "git@github.com:YOURNAME/rocky-sync-state.git" ] \
+    || die "backup is not configured: replace the example GIT_REPO_URL in .env with your private backup repository"
+  if [ "$ENV_REPO_URL_CONFIGURED" = "0" ]; then
+    warn "GIT_REPO_URL is not set in .env; using the environment value"
+  fi
 }
 
 git_ssh_env() {
