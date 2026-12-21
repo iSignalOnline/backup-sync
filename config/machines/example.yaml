@@ -1,0 +1,38 @@
+# Per-PC config. `make register-machine` copies this to
+# the private checkout's config/machines/<machine-id-hash>.yaml — edit that copy.
+# The raw machine-id is never committed; only its sha256 hash names the file.
+machine_name: my-pc
+# role: source = only export | target = only apply | both = export and apply
+role: both
+
+sync:
+  dnf: true
+  flatpak: true
+  snap: false
+  vscode_extensions: true
+  dotfiles: true
+  gnome_settings: true
+  system_services: true
+  firewalld: true
+  selinux: true
+  etc_files: true
+
+dnf:
+  # Always install these on this PC, even if the other PC does not have them:
+  extra_packages: []
+  # Never install these on this PC (e.g. hardware-specific drivers):
+  exclude_packages: []
+  # Explicitly remove these on apply. The only removal path — nothing is
+  # ever auto-removed because it disappeared from the other PC's list.
+  absent_packages: []
+
+flatpak:
+  installation: user
+  extra_apps: []
+  exclude_apps: []
+  sync_app_data: []
+
+etc_allowlist: []
+
+dotfile_excludes:
+  - .cache

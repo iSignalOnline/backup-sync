@@ -1,0 +1,39 @@
+# Shared settings for both PCs. Per-PC config in config/machines/<hash>.yaml
+# overrides anything here. See README for the supported YAML subset.
+sync:
+  dnf: true
+  flatpak: true
+  # Snap is OFF by default: snapd exists in EPEL 10, but snap strict
+  # confinement is AppArmor-based and Rocky is SELinux, so snaps run
+  # degraded. Only enable if you have a snap-only app.
+  snap: false
+  vscode_extensions: true
+  dotfiles: true
+  gnome_settings: true
+  system_services: true
+  firewalld: true
+  selinux: true
+  etc_files: true
+
+dnf:
+  extra_packages: []
+  exclude_packages: []
+  # The ONLY removal path: packages listed here are removed on apply.
+  # Nothing is ever auto-removed by diffing lists.
+  absent_packages: []
+
+flatpak:
+  installation: user
+  extra_apps: []
+  exclude_apps: []
+  # App data under ~/.var/app/<id> is synced only for apps listed here,
+  # always excluding cache directories.
+  sync_app_data: []
+
+# Exact /etc paths allowed to sync. Nothing else in /etc is touched.
+# Never add: fstab, hostname, machine-id, ssh host keys, NetworkManager
+# connections, resolv.conf — those are per-machine, see README.
+etc_allowlist: []
+
+dotfile_excludes:
+  - .cache

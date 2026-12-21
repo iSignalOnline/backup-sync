@@ -1,0 +1,54 @@
+# rocky-sync — sync two Rocky Linux 10.3 PCs via a private git repo.
+# `make` and `make help` print help and change nothing. Every target is
+# documented with a `## description` comment; help is generated from those.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+DRY_RUN ?= 0
+YES ?= 0
+export DRY_RUN YES
+
+SCRIPTS := ./scripts
+
+##@ Sync
+sync: ## Pull repo, apply this PC's state, export current state, commit + push (DRY_RUN=1, YES=1)
+	@$(SCRIPTS)/sync.sh
+
+export: ## Export this PC's package/config lists into the repo, no git push (DRY_RUN=1)
+	@$(SCRIPTS)/export.sh
+
+apply: ## Apply the repo state to this PC, Ansible --check --diff shown first (DRY_RUN=1, YES=1)
+	@$(SCRIPTS)/apply.sh
+
+diff: ## Show what apply would change on this PC, change nothing (Ansible --check --diff)
+	@DRY_RUN=1 $(SCRIPTS)/apply.sh
+
+status: ## Show this PC, its config, repo state and pending changes
+	@$(SCRIPTS)/status.sh
+
+##@ Setup
+backup-init: ## Clone or update the private backup checkout configured in .env
+	@$(SCRIPTS)/git-sync.sh pull
+
+install-dep: ## Install dependencies: EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq (DRY_RUN=1)
+	@$(SCRIPTS)/install-dep.sh
+
+register-machine: ## Create this PC's config file (identified by machine-id hash) from the example
+	@$(SCRIPTS)/register-machine.sh
+
+##@ Systemd
+install-systemd: ## Install + enable a systemd user timer running `make sync` on SYNC_SCHEDULE (DRY_RUN=1)
+	@$(SCRIPTS)/install-systemd.sh install
+
+uninstall-systemd: ## Disable and remove the systemd user service + timer (DRY_RUN=1)
+	@$(SCRIPTS)/install-systemd.sh uninstall
+
+##@ Maintenance
+test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run smoke tests
+	@$(SCRIPTS)/test.sh
+
+help: ## Show this help (also the default: plain `make` changes nothing)
+	@$(SCRIPTS)/help.sh
+
+.PHONY: sync export apply diff status backup-init install-dep register-machine \
+        install-systemd uninstall-systemd test help

@@ -1,0 +1,135 @@
+---
+# rocky-sync system layer. Run locally by scripts/apply.sh:
+#   ansible-playbook -i localhost, -c local system/site.yml \
+#     -e @<merged-config.json> -e state_dir=... -e repo_dir=...
+# Builtin modules only (ansible-core) — no collections required.
+# Additive only: removals happen ONLY via dnf.absent_packages.
+- name: rocky-sync system state
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    state_dir: "{{ playbook_dir }}/../state"
+    dnf_packages_file: "{{ state_dir }}/dnf/packages.txt"
+    flatpak_apps_file: "{{ state_dir }}/flatpak/apps.txt"
+    flatpak_remotes_file: "{{ state_dir }}/flatpak/remotes.txt"
+  tasks:
+    # ---------- repos BEFORE packages ----------
+    - name: Enable EPEL
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+      when: sync.dnf | default(true)
+
+    - name: Enable CRB repo
+      ansible.builtin.command: dnf config-manager --set-enabled crb
+      register: crb
+      changed_when: "'enabled' in crb.stdout"
+      failed_when: false
+      when: sync.dnf | default(true)
+
+    - name: Enable exported COPRs
+      ansible.builtin.command: "dnf copr enable -y {{ item }}"
+      loop: "{{ lookup('ansible.builtin.file', state_dir + '/dnf/copr-enabled.txt', errors='ignore').splitlines() | select | list }}"
+      register: copr
+      changed_when: "'enabled' in copr.stdout | lower"
+      failed_when: false
+      when: sync.dnf | default(true)
+
+    # ---------- DNF packages (additive) ----------
+    - name: Read exported DNF package list
+      ansible.builtin.set_fact:
+        exported_packages: >-
+          {{ lookup('ansible.builtin.file', dnf_packages_file, errors='ignore')
+            .splitlines() | map('trim') | select | list }}
+      when: sync.dnf | default(true)
+
+    - name: Install DNF packages (exported + extra, minus excluded)
+      ansible.builtin.dnf:
+        name: >-
+          {{ (exported_packages + (dnf.extra_packages | default([])))
+            | difference(dnf.exclude_packages | default([])) | unique }}
+        state: present
+      when:
+        - sync.dnf | default(true)
+        - exported_packages | length > 0
+
+    - name: Remove ONLY explicitly absent DNF packages
+      ansible.builtin.dnf:
+        name: "{{ dnf.absent_packages }}"
+        state: absent
+      when:
+        - sync.dnf | default(true)
+        - dnf.absent_packages | default([]) | length > 0
+
+    # ---------- Flatpak ----------
+    - name: Add Flatpak remotes
+      ansible.builtin.command: >-
+        flatpak remote-add --if-not-exists
+        {{ '--user' if (flatpak.installation | default('user')) == 'user' else '--system' }}
+        {{ item.split()[0] }} {{ item.split()[1] }}
+      loop: "{{ lookup('ansible.builtin.file', flatpak_remotes_file, errors='ignore').splitlines() | select | list }}"
+      register: remote_add
+      changed_when: remote_add.rc == 0
+      failed_when: false
+      become: "{{ (flatpak.installation | default('user')) == 'system' }}"
+      when: sync.flatpak | default(true)
+
+    - name: Install Flatpak apps
+      ansible.builtin.command: >-
+        flatpak install -y --noninteractive
+        {{ '--user' if (flatpak.installation | default('user')) == 'user' else '--system' }}
+        {{ item.split()[1] }} {{ item.split()[2] }}
+      loop: "{{ lookup('ansible.builtin.file', flatpak_apps_file, errors='ignore').splitlines() | select | list }}"
+      register: flatpak_install
+      changed_when: "'Installing' in flatpak_install.stdout"
+      failed_when: false
+      become: "{{ (flatpak.installation | default('user')) == 'system' }}"
+      when: sync.flatpak | default(true)
+
+    # ---------- systemd services ----------
+    - name: Enable/disable/mask system units to match exported state
+      ansible.builtin.systemd_service:
+        name: "{{ item.split()[0] }}"
+        enabled: "{{ item.split()[1] == 'enabled' }}"
+        masked: "{{ item.split()[1] == 'masked' }}"
+      loop: "{{ lookup('ansible.builtin.file', state_dir + '/system/units-system.txt', errors='ignore').splitlines() | select | list }}"
+      failed_when: false
+      when: sync.system_services | default(true)
+
+    # ---------- firewalld ----------
+    - name: Restore firewalld zone files
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/firewalld/zones/{{ item | basename }}"
+        mode: "0644"
+        backup: true
+      with_fileglob: "{{ state_dir }}/system/firewalld-zones/*.xml"
+      notify: Reload firewalld
+      when: sync.firewalld | default(true)
+
+    # ---------- SELinux local booleans ----------
+    - name: Apply SELinux local booleans
+      ansible.builtin.command: >-
+        setsebool -P {{ item.split()[0] }}
+        {{ 'on' if item.split()[2] == 'on' else 'off' }}
+      loop: "{{ lookup('ansible.builtin.file', state_dir + '/system/selinux-booleans-local.txt', errors='ignore').splitlines() | select('match', '^\\S+\\s+\\(on|off') | list }}"
+      failed_when: false
+      changed_when: false
+      when: sync.selinux | default(true)
+
+    # ---------- /etc allowlist ----------
+    - name: Restore allowlisted /etc files
+      ansible.builtin.copy:
+        src: "{{ state_dir }}/system/etc{{ item | regex_replace('^/etc', '') }}"
+        dest: "{{ item }}"
+        mode: preserve
+        backup: true
+      loop: "{{ etc_allowlist | default([]) }}"
+      failed_when: false
+      when: sync.etc_files | default(true)
+
+  handlers:
+    - name: Reload firewalld
+      ansible.builtin.command: firewall-cmd --reload
+      failed_when: false
