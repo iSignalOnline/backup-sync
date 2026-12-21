@@ -33,6 +33,7 @@ Examples:
   make help                     # this help (plain `make` does the same)
   make install-dep DRY_RUN=1    # preview dependency installation
   make backup-init              # clone/update the private backup checkout
+  make git-auth                 # show SSH and HTTPS token authentication options
   make register-machine         # create this PC's config file
   make sync DRY_RUN=1           # preview a full sync
   make sync                     # pull, apply, export, commit, push

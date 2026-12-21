@@ -116,6 +116,7 @@ with examples, and shows this PC's machine-id hash, config file and
 | `make status` | This PC, its config, repo and timer state |
 | `make install-dep` | Install dependencies (idempotent) |
 | `make backup-init` | Clone or update the private backup checkout |
+| `make git-auth` | Show SSH and HTTPS token authentication options |
 | `make register-machine` | Create this PC's config from the example |
 | `make install-systemd` | Install + enable the sync timer |
 | `make uninstall-systemd` | Remove the timer |
@@ -135,6 +136,16 @@ Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
 Scripts parse it as plain `KEY=VALUE` — it is never sourced as shell
 code. Use SSH or a Git credential helper rather than embedding credentials
 in the URL; Git itself may display URLs in diagnostics.
+
+For SSH, set `GIT_REPO_URL` to an SSH URL. `GIT_SSH_KEY` is an optional
+path to a private SSH key, not an API key; leave it empty to use your SSH
+configuration or agent. For HTTPS, use an HTTPS URL and a Git credential
+helper such as Git Credential Manager. When prompted, use your Git username
+and a provider-issued personal access token as the password; grant it
+read/write access to the private repository.
+Do not put the token in `.env` or the URL. Scheduled syncs require
+credentials available to Git without an interactive prompt. Run
+`make git-auth` for a summary.
 
 ### Per-PC config: `.backup-repo/config/machines/<hash>.yaml`
 

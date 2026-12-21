@@ -50,6 +50,14 @@ DRY_RUN=1 "$PROJECT_DIR/scripts/install-dep.sh" >/dev/null && note "ok  install-
 DRY_RUN=1 "$PROJECT_DIR/scripts/install-systemd.sh" install >/dev/null && note "ok  install-systemd DRY_RUN=1"
 DRY_RUN=1 "$PROJECT_DIR/scripts/install-systemd.sh" uninstall >/dev/null && note "ok  uninstall-systemd DRY_RUN=1"
 "$PROJECT_DIR/scripts/help.sh" >/dev/null && note "ok  help renders"
+auth_help="$(make --no-print-directory -C "$PROJECT_DIR" git-auth)"
+if [[ "$auth_help" == *"GIT_SSH_KEY is an optional path"* &&
+      "$auth_help" == *"personal access token as the password"* ]]; then
+  note "ok  Git authentication guidance"
+else
+  note "FAIL Git authentication guidance"
+  fail=1
+fi
 
 log "backup Git integration"
 if bash "$PROJECT_DIR/scripts/test-git-sync.sh"; then
