@@ -142,8 +142,9 @@ code. Do not put your token in `.env`. Run `make git-auth` for a summary.
 ### Git config setup
 
 When creating a **new or empty** backup checkout, set the desired
-`GIT_BRANCH` and `REPO_DIR` in `.env`. Create a trusted separate config
-file, for example `/home/your-user/backup-git-config`, with an `origin`:
+`GIT_BRANCH` and `REPO_DIR` in `.env`. Create a private copy of
+[git-cred.example](./git-cred.example), for example
+`/home/your-user/backup-git-config`, and replace its placeholders:
 
 ```ini
 [core]
@@ -151,19 +152,25 @@ file, for example `/home/your-user/backup-git-config`, with an `origin`:
     filemode = true
     bare = false
     logallrefupdates = true
+[user]
+    name = YOUR_NAME
+    email = YOUR_GITHUB_NOREPLY_ADDRESS
 [remote "origin"]
-    url = https://YOUR_TOKEN@github.com/YOUR_USERNAME/YOUR_PRIVATE_REPO.git
+    url = https://YOUR_TOKEN@github.com/YOUR_GITHUB_USERNAME/YOUR_PRIVATE_REPO.git
     fetch = +refs/heads/*:refs/remotes/origin/*
 [branch "main"]
     remote = origin
     merge = refs/heads/main
-[user]
-    name = Your Name
-    email = you@example.com
+    vscode-merge-base = origin/main
 ```
 
-Replace the placeholders; the GitHub personal access token needs repository
-contents read and write access. For token-only URLs, the sync scripts supply
+Git does not expand shell variables such as `$user` or `$token` in this file:
+replace the placeholder text with the actual values. For a GitHub no-reply
+address, use the address shown in your GitHub email settings. The
+`vscode-merge-base` entry is optional.
+
+The GitHub personal access token needs repository contents read and write
+access. For token-only URLs, the sync scripts supply
 the token as the HTTPS password using `x-access-token` as the username.
 `https://YOUR_USERNAME:YOUR_TOKEN@github.com/...` also works. URL-encode any
 special characters in the username or token. Match the branch section to

@@ -1,0 +1,17 @@
+# Copy this file to a private location and replace every YOUR_ placeholder.
+# Git config does not expand shell variables. Never commit the filled-in copy.
+[core]
+    repositoryformatversion = 0
+    filemode = true
+    bare = false
+    logallrefupdates = true
+[user]
+    name = YOUR_NAME
+    email = YOUR_GITHUB_NOREPLY_ADDRESS
+[remote "origin"]
+    url = https://YOUR_TOKEN@github.com/YOUR_GITHUB_USERNAME/YOUR_PRIVATE_REPO.git
+    fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+    remote = origin
+    merge = refs/heads/main
+    vscode-merge-base = origin/main
