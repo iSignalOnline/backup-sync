@@ -97,6 +97,86 @@ else
   fail=1
 fi
 
+log "Ansible privilege handling"
+apply_test="$identity_tmp/apply-test"
+mkdir -p "$apply_test/project/scripts" "$apply_test/project/config" \
+  "$apply_test/backup/config/machines" "$apply_test/bin"
+cp "$PROJECT_DIR/scripts/"{apply.sh,lib.sh,config.py} "$apply_test/project/scripts/"
+cp "$PROJECT_DIR/config/common.yaml" "$apply_test/project/config/"
+git init -q "$apply_test/backup"
+cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
+role: both
+sync:
+  dotfiles: false
+  flatpak: false
+  vscode_extensions: false
+  gnome_settings: false
+EOF
+cat > "$apply_test/bin/ansible-playbook" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' CALL "$@" >> "$ANSIBLE_TEST_ARGS"
+exit "${ANSIBLE_TEST_EXIT:-0}"
+EOF
+chmod +x "$apply_test/bin/ansible-playbook"
+args_file="$apply_test/args"
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+    ANSIBLE_TEST_ARGS="$args_file" "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    grep -qx -- '--check' "$args_file" &&
+    grep -qx -- 'ansible_become_flags=-n' "$args_file" &&
+    ! grep -qx -- '--ask-become-pass' "$args_file"; then
+  note "ok  non-interactive Ansible check cannot prompt"
+else
+  note "FAIL non-interactive Ansible check"; fail=1
+fi
+
+: > "$args_file"
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=0 YES=1 \
+    ANSIBLE_TEST_ARGS="$args_file" "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    [ "$(grep -cx CALL "$args_file")" = 2 ] &&
+    [ "$(grep -cx -- 'ansible_become_flags=-n' "$args_file")" = 2 ] &&
+    ! grep -qx -- '--ask-become-pass' "$args_file"; then
+  note "ok  non-interactive Ansible apply cannot prompt"
+else
+  note "FAIL non-interactive Ansible apply"; fail=1
+fi
+
+: > "$args_file"
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=0 \
+    ANSIBLE_TEST_ARGS="$args_file" ANSIBLE_TEST_EXIT=1 \
+    "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1; then
+  note "FAIL failed Ansible check was accepted"; fail=1
+elif grep -q 'Ansible check failed' "$apply_test/output" &&
+    [ "$(grep -cx CALL "$args_file")" = 1 ]; then
+  note "ok  failed Ansible check prevents apply"
+else
+  note "FAIL failed Ansible check handling"; fail=1
+fi
+
+if have script; then
+  : > "$args_file"
+  printf -v apply_command '%q' "$apply_test/project/scripts/apply.sh"
+  if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+      ANSIBLE_TEST_ARGS="$args_file" script -q -e -c "$apply_command" /dev/null </dev/null >"$apply_test/output" 2>&1 &&
+      grep -qx -- '--ask-become-pass' "$args_file" &&
+      ! grep -qx -- 'ansible_become_flags=-n' "$args_file"; then
+    note "ok  interactive Ansible check requests sudo password"
+  else
+    note "FAIL interactive Ansible check"; fail=1
+  fi
+  : > "$args_file"
+  if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=0 YES=1 \
+      ANSIBLE_TEST_ARGS="$args_file" script -q -e -c "$apply_command" /dev/null </dev/null >"$apply_test/output" 2>&1 &&
+      [ "$(grep -cx CALL "$args_file")" = 2 ] &&
+      [ "$(grep -cx -- '--ask-become-pass' "$args_file")" = 2 ] &&
+      ! grep -qx -- 'ansible_become_flags=-n' "$args_file"; then
+    note "ok  interactive Ansible apply requests sudo password"
+  else
+    note "FAIL interactive Ansible apply"; fail=1
+  fi
+else
+  note "script not installed, skipping interactive Ansible check"
+fi
+
 log "backup Git integration"
 if bash "$PROJECT_DIR/scripts/test-git-sync.sh"; then
   note "ok  backup Git integration"

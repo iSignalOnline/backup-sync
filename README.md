@@ -131,6 +131,11 @@ Every target accepts `DRY_RUN=1` (preview only). `YES=1` skips
 confirmation prompts. Examples: `make sync DRY_RUN=1`, `make apply YES=1`.
 Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
 
+When run interactively, Ansible prompts for the sudo password for its check
+and, if approved, again for the apply. A failed check stops the command.
+Scheduled or other non-interactive runs cannot prompt and require sudo
+authorization available without a password prompt.
+
 ## Configuration
 
 ### `.env` (gitignored, from `.env.example`)
@@ -409,9 +414,9 @@ its own SSH key; secrets travel only age/GPG-encrypted via chezmoi).
   named files in the repo, resolve, commit, re-run `make sync`.
   Lists are sorted, so conflicts are usually trivial.
 - **Timer run fails on sudo** — system changes need sudo, and the timer
-  uses `sudo -n` so it never hangs on a password. Run `sudo -v && make
-  apply` by hand once, or grant passwordless sudo for `ansible-playbook`
-  only, if you accept that trade-off.
+  uses `sudo -n` so it never hangs on a password. Run `make apply`
+  interactively, or configure a suitable non-interactive sudo policy for
+  the Ansible commands after assessing the security implications.
 - **A package no longer exists** — Ansible reports it and continues
   where it can. Remove it from the exporting PC or add it to
   `dnf.exclude_packages` on the receiving PC.

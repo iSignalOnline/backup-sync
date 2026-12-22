@@ -31,18 +31,20 @@ if have ansible-playbook; then
     -e "state_dir=$state"
     -e "repo_dir=$REPO_DIR"
   )
-  log "Ansible check (what would change):"
-  if is_dry_run; then
-    ansible-playbook "${ansible_args[@]}" --check --diff --become --become-method=sudo \
-      -e "ansible_become_flags=-n" || warn "Ansible check reported problems (see above)"
+  become_args=(--become --become-method=sudo)
+  if [ -t 0 ]; then
+    become_args+=(--ask-become-pass)
   else
-    # sudo -n: never hang waiting for a password, especially from the timer.
-    ansible-playbook "${ansible_args[@]}" --check --diff --become --become-method=sudo \
-      -e "ansible_become_flags=-n" || warn "Ansible check reported problems (see above)"
+    become_args+=(-e "ansible_become_flags=-n")
+  fi
+
+  log "Ansible check (what would change):"
+  ansible-playbook "${ansible_args[@]}" --check --diff "${become_args[@]}" \
+    || die "Ansible check failed; fix the error before applying system changes"
+  if ! is_dry_run; then
     if confirm "Apply these system changes?"; then
-      ansible-playbook "${ansible_args[@]}" --become --become-method=sudo \
-        -e "ansible_become_flags=-n" \
-        || die "Ansible apply failed — if this was a sudo password issue, run once by hand: sudo -v && make apply"
+      ansible-playbook "${ansible_args[@]}" "${become_args[@]}" \
+        || die "Ansible apply failed; check the error above"
     else
       log "system apply skipped by user"
     fi

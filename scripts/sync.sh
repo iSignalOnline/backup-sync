@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full sync: lock -> pull -> apply -> export -> commit+push.
-# Safe to run from the systemd timer: no prompts when non-tty, sudo -n only.
+# Safe to run from the systemd timer: non-interactive sudo does not prompt.
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
