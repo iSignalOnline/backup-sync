@@ -10,9 +10,12 @@
   gather_facts: true
   vars:
     state_dir: "{{ playbook_dir }}/../state"
+    dnf_copr_file: "{{ state_dir }}/dnf/copr-enabled.txt"
     dnf_packages_file: "{{ state_dir }}/dnf/packages.txt"
     flatpak_apps_file: "{{ state_dir }}/flatpak/apps.txt"
     flatpak_remotes_file: "{{ state_dir }}/flatpak/remotes.txt"
+    system_units_file: "{{ state_dir }}/system/units-system.txt"
+    selinux_booleans_file: "{{ state_dir }}/system/selinux-booleans-local.txt"
   tasks:
     # ---------- repos BEFORE packages ----------
     - name: Enable EPEL
@@ -30,7 +33,7 @@
 
     - name: Enable exported COPRs
       ansible.builtin.command: "dnf copr enable -y {{ item }}"
-      loop: "{{ lookup('ansible.builtin.file', state_dir + '/dnf/copr-enabled.txt', errors='ignore').splitlines() | select | list }}"
+      loop: "{{ (lookup('ansible.builtin.file', dnf_copr_file) if dnf_copr_file is exists else '').splitlines() | select | list }}"
       register: copr
       changed_when: "'enabled' in copr.stdout | lower"
       failed_when: false
@@ -40,7 +43,7 @@
     - name: Read exported DNF package list
       ansible.builtin.set_fact:
         exported_packages: >-
-          {{ lookup('ansible.builtin.file', dnf_packages_file, errors='ignore')
+          {{ (lookup('ansible.builtin.file', dnf_packages_file) if dnf_packages_file is exists else '')
             .splitlines() | map('trim') | select | list }}
       when: sync.dnf | default(true)
 
@@ -68,7 +71,7 @@
         flatpak remote-add --if-not-exists
         {{ '--user' if (flatpak.installation | default('user')) == 'user' else '--system' }}
         {{ item.split()[0] }} {{ item.split()[1] }}
-      loop: "{{ lookup('ansible.builtin.file', flatpak_remotes_file, errors='ignore').splitlines() | select | list }}"
+      loop: "{{ (lookup('ansible.builtin.file', flatpak_remotes_file) if flatpak_remotes_file is exists else '').splitlines() | select | list }}"
       register: remote_add
       changed_when: remote_add.rc == 0
       failed_when: false
@@ -80,7 +83,7 @@
         flatpak install -y --noninteractive
         {{ '--user' if (flatpak.installation | default('user')) == 'user' else '--system' }}
         {{ item.split()[1] }} {{ item.split()[2] }}
-      loop: "{{ lookup('ansible.builtin.file', flatpak_apps_file, errors='ignore').splitlines() | select | list }}"
+      loop: "{{ (lookup('ansible.builtin.file', flatpak_apps_file) if flatpak_apps_file is exists else '').splitlines() | select | list }}"
       register: flatpak_install
       changed_when: "'Installing' in flatpak_install.stdout"
       failed_when: false
@@ -93,7 +96,7 @@
         name: "{{ item.split()[0] }}"
         enabled: "{{ item.split()[1] == 'enabled' }}"
         masked: "{{ item.split()[1] == 'masked' }}"
-      loop: "{{ lookup('ansible.builtin.file', state_dir + '/system/units-system.txt', errors='ignore').splitlines() | select | list }}"
+      loop: "{{ (lookup('ansible.builtin.file', system_units_file) if system_units_file is exists else '').splitlines() | select | list }}"
       failed_when: false
       when: sync.system_services | default(true)
 
@@ -113,7 +116,7 @@
       ansible.builtin.command: >-
         setsebool -P {{ item.split()[0] }}
         {{ 'on' if item.split()[2] == 'on' else 'off' }}
-      loop: "{{ lookup('ansible.builtin.file', state_dir + '/system/selinux-booleans-local.txt', errors='ignore').splitlines() | select('match', '^\\S+\\s+\\(on|off') | list }}"
+      loop: "{{ (lookup('ansible.builtin.file', selinux_booleans_file) if selinux_booleans_file is exists else '').splitlines() | select('match', '^\\S+\\s+\\(on|off') | list }}"
       failed_when: false
       changed_when: false
       when: sync.selinux | default(true)

@@ -41,9 +41,16 @@ role="$(python3 "$PROJECT_DIR/scripts/config.py" \
   --machine "$PROJECT_DIR/config/machines/example.yaml" get role)"
 if [ "$role" = "both" ]; then note "ok  role=$role"; else note "FAIL role=$role"; fail=1; fi
 snap="$(python3 "$PROJECT_DIR/scripts/config.py" \
+  --common "$PROJECT_DIR/config/common.yaml" get sync.snap)"
+if [ "$snap" = "true" ]; then note "ok  common sync.snap=true"; else note "FAIL common sync.snap=$snap"; fail=1; fi
+snap="$(python3 "$PROJECT_DIR/scripts/config.py" \
   --common "$PROJECT_DIR/config/common.yaml" \
   --machine "$PROJECT_DIR/config/machines/example.yaml" get sync.snap)"
-if [ "$snap" = "false" ]; then note "ok  sync.snap=false by default"; else note "FAIL sync.snap=$snap"; fail=1; fi
+if [ "$snap" = "true" ]; then note "ok  example sync.snap=true"; else note "FAIL example sync.snap=$snap"; fail=1; fi
+snap="$(python3 "$PROJECT_DIR/scripts/config.py" \
+  --common "$PROJECT_DIR/config/common.yaml" \
+  --machine <(printf 'sync:\n  snap: false\n') get sync.snap)"
+if [ "$snap" = "false" ]; then note "ok  machine can disable sync.snap"; else note "FAIL disabled sync.snap=$snap"; fail=1; fi
 
 log "machine identity"
 identity_tmp="$(mktemp -d)"
@@ -175,6 +182,13 @@ if have script; then
   fi
 else
   note "script not installed, skipping interactive Ansible check"
+fi
+
+log "Ansible exported state"
+if bash "$PROJECT_DIR/scripts/test-ansible-state.sh"; then
+  note "ok  Ansible state-list handling"
+else
+  fail=1
 fi
 
 log "backup Git integration"

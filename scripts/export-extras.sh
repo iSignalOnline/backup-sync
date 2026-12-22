@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Export other ecosystems as lists, only if the tool is present.
-# Snap included but gated: off by default (see config/common.yaml for why).
+# Snap is enabled by default and can be disabled in config.
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -23,7 +23,7 @@ if section_enabled snap; then
     warn "snap section enabled but snap not found, skipping"
   fi
 else
-  log "snap section disabled (default), skipping"
+  log "snap section disabled, skipping"
 fi
 
 log "extras export done -> $out"

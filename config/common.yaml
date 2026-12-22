@@ -3,10 +3,8 @@
 sync:
   dnf: true
   flatpak: true
-  # Snap is OFF by default: snapd exists in EPEL 10, but snap strict
-  # confinement is AppArmor-based and Rocky is SELinux, so snaps run
-  # degraded. Only enable if you have a snap-only app.
-  snap: false
+  # Snap strict confinement is AppArmor-based and may be degraded on Rocky.
+  snap: true
   vscode_extensions: true
   dotfiles: true
   gnome_settings: true

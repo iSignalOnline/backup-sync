@@ -54,6 +54,8 @@ It creates the backup folder if necessary, but does not itself back up or
 restore the PC: `make sync` does that using the enabled settings. If the
 remote has no refs, it creates and pushes an initial empty commit on
 `GIT_BRANCH`; a nonempty remote must already have that branch.
+On a fresh backup, missing exported lists are treated as empty until an
+export creates them.
 
 ### PC 2 (the machine to bring into line)
 
@@ -310,9 +312,12 @@ Run `make diff` to preview, then `make apply` to apply changes.
   (incl. Flatseal). Runtimes auto-pull, so they are not listed.
   `~/.var/app/<id>` data syncs only for apps in `flatpak.sync_app_data`,
   always excluding cache dirs. OSTree dirs are never copied.
-- **Snap**: **off by default.** snapd exists in EPEL 10, but snap strict
-  confinement is AppArmor-based and Rocky is SELinux, so snaps run
-  degraded. Enable `sync.snap` only for a snap-only app.
+- **Snap**: enabled by default; exports the installed Snap list when
+  `snap` is available. The list is not automatically replayed on apply.
+  Set `sync.snap: false` in a machine's config to disable export. Existing
+  machine configs with `sync.snap: false` must be changed to enable it.
+  Snap strict confinement is AppArmor-based and may be degraded on Rocky,
+  which uses SELinux.
 - **VS Code**: extension ID list, replayed by installing each.
   (Not Settings Sync — one method only.)
 - **pipx / uv tool / npm / pnpm / cargo**: lists, if the tool exists.

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Check state-list handling without running privileged or mutating tasks.
+set -euo pipefail
+
+project="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if ! command -v ansible-playbook >/dev/null 2>&1; then
+  echo "ansible-playbook not installed, skipping state-list checks"
+  exit 0
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+state="$tmp/state"
+mkdir -p "$state/dnf" "$state/flatpak" "$state/system/firewalld-zones"
+printf '[defaults]\nlocal_tmp = %s/local\nremote_tmp = %s/remote\n' "$tmp" "$tmp" > "$tmp/ansible.cfg"
+cat > "$tmp/enabled.json" <<'EOF'
+{"sync":{"dnf":true,"flatpak":true,"system_services":true,"selinux":true,"firewalld":true,"etc_files":true},"dnf":{},"flatpak":{"installation":"user"},"etc_allowlist":[]}
+EOF
+cat > "$tmp/disabled.json" <<'EOF'
+{"sync":{"dnf":false,"flatpak":false,"system_services":false,"selinux":false,"firewalld":false,"etc_files":false},"dnf":{},"flatpak":{"installation":"user"},"etc_allowlist":[]}
+EOF
+
+run_playbook() {
+  ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_DISPLAY_SKIPPED_HOSTS=1 \
+    ansible-playbook -i localhost, -c local "$project/system/site.yml" --check \
+    --start-at-task 'Enable exported COPRs' -e "@$1" -e "state_dir=$state" > "$tmp/output" 2>&1
+}
+
+if ! run_playbook "$tmp/enabled.json"; then
+  cat "$tmp/output" >&2
+  echo "missing state files failed" >&2; exit 1
+fi
+
+for path in dnf/copr-enabled.txt dnf/packages.txt flatpak/remotes.txt flatpak/apps.txt \
+    system/units-system.txt system/selinux-booleans-local.txt; do
+  : > "$state/$path"
+done
+if ! run_playbook "$tmp/enabled.json"; then
+  cat "$tmp/output" >&2
+  echo "empty state files failed" >&2; exit 1
+fi
+
+printf 'test-owner/test-copr\n' > "$state/dnf/copr-enabled.txt"
+printf ' pkg-one \n\npkg-two\n' > "$state/dnf/packages.txt"
+printf 'test-remote https://example.invalid\n' > "$state/flatpak/remotes.txt"
+printf 'user test-origin org.example.Test stable\n' > "$state/flatpak/apps.txt"
+printf 'test-unit.service enabled\n' > "$state/system/units-system.txt"
+printf 'test_boolean (on , on)\n' > "$state/system/selinux-booleans-local.txt"
+if ! run_playbook "$tmp/disabled.json"; then
+  cat "$tmp/output" >&2
+  echo "populated state files failed" >&2; exit 1
+fi
+for item in test-owner/test-copr test-remote org.example.Test test-unit.service test_boolean; do
+  grep -Fq "$item" "$tmp/output" || { echo "state item missing: $item" >&2; exit 1; }
+done
+
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Read exported DNF package list$/ {copy=1} /^    - name: Install DNF packages/ {copy=0} copy {print}' "$project/system/site.yml"
+  cat <<'EOF'
+    - name: Verify the exported package list
+      ansible.builtin.assert:
+        that:
+          - exported_packages == ['pkg-one', 'pkg-two']
+EOF
+} > "$tmp/packages.yml"
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/packages.yml" \
+    -e "@$tmp/enabled.json" -e "dnf_packages_file=$state/dnf/packages.txt" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2
+  echo "populated DNF package list failed" >&2; exit 1
+fi
+
+rm -- "$state/dnf/copr-enabled.txt"
+mkdir "$state/dnf/copr-enabled.txt"
+if run_playbook "$tmp/enabled.json"; then
+  echo "unreadable state path was silently accepted" >&2; exit 1
+fi
+echo "Ansible state-list checks passed"
