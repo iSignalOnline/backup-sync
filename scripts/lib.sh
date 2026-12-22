@@ -104,18 +104,18 @@ require_env() {
 backup_origin_valid() {
   local dir="$1" url push_urls
   url="$(git -C "$dir" config --local --get-all remote.origin.url 2>/dev/null)" || return 1
-  [[ "$url" != *$'\n'* && "$url" =~ ^https://[^/@:[:space:]]+:[^/@[:space:]]+@[^/@[:space:]]+/.+ ]] || return 1
+  [[ "$url" != *$'\n'* && "$url" =~ ^https://[^/@:[:space:]]+(:[^/@[:space:]]+)?@[^/@[:space:]]+/.+ ]] || return 1
   push_urls="$(git -C "$dir" config --local --get-all remote.origin.pushurl 2>/dev/null)" || {
     [ "$?" -eq 1 ] || return 1
     return 0
   }
   while IFS= read -r url; do
-    [[ "$url" =~ ^https://[^/@:[:space:]]+:[^/@[:space:]]+@[^/@[:space:]]+/.+ ]] || return 1
+    [[ "$url" =~ ^https://[^/@:[:space:]]+(:[^/@[:space:]]+)?@[^/@[:space:]]+/.+ ]] || return 1
   done <<< "$push_urls"
 }
 
 require_backup_origin() {
-  backup_origin_valid "$1" || die "backup origin must have one HTTPS URL containing a username and token; any push URLs must do the same. See Git config setup in README"
+  backup_origin_valid "$1" || die "backup origin must have one HTTPS URL containing a token (optionally with a username); any push URLs must do the same. See Git config setup in README"
 }
 
 # --- machine identity ---------------------------------------------------

@@ -8,6 +8,11 @@ require_env
 require_tool git
 require_backup_path
 
+git_backup() {
+  PATH="$PROJECT_DIR/scripts:$PATH" git \
+    -c credential.helper= -c credential.helper=backup-token.sh "$@"
+}
+
 cmd="${1:-}"
 setup=0
 case "$cmd" in
@@ -46,11 +51,11 @@ if [ -n "${BACKUP_GIT_CONFIG:-}" ]; then
   git -C "$staging" config --local backupSync.useOrigin true \
     || die "the supplied backup Git config is invalid"
   require_backup_origin "$staging"
-  if ! GIT_TERMINAL_PROMPT=0 git -C "$staging" ls-remote --exit-code origin "refs/heads/$GIT_BRANCH" >/dev/null 2>&1; then
+  if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" ls-remote --exit-code origin "refs/heads/$GIT_BRANCH" >/dev/null 2>&1; then
     die "could not verify read access to origin and branch '$GIT_BRANCH'; check the Git config, token permissions, branch and network"
   fi
   log "Verified read access to origin and branch $GIT_BRANCH."
-  if ! GIT_TERMINAL_PROMPT=0 git -C "$staging" fetch --quiet origin "$GIT_BRANCH" >/dev/null 2>&1; then
+  if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" fetch --quiet origin "$GIT_BRANCH" >/dev/null 2>&1; then
     die "could not fetch origin branch '$GIT_BRANCH'; check the Git config, token permissions and network"
   fi
   git -C "$staging" checkout -q -B "$GIT_BRANCH" FETCH_HEAD
@@ -78,7 +83,7 @@ if [ "$cmd" = "pull" ]; then
     printf 'DRY-RUN: pull --rebase from configured backup URL, branch %s, in %s\n' "$GIT_BRANCH" "$REPO_DIR"
     exit 0
   fi
-  if ! GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" pull --rebase origin "$GIT_BRANCH" >/dev/null 2>&1; then
+  if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$REPO_DIR" pull --rebase origin "$GIT_BRANCH" >/dev/null 2>&1; then
     warn "backup pull failed; check the origin configuration, credentials, network and conflicts. Conflicted files:"
     git -C "$REPO_DIR" diff --name-only --diff-filter=U
     die "resolve the problem in $REPO_DIR, then re-run make sync. Nothing was forced."
@@ -104,7 +109,7 @@ else
   else
     log "no new backup changes to commit"
   fi
-  GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" push origin "HEAD:refs/heads/$GIT_BRANCH" >/dev/null 2>&1 \
+  GIT_TERMINAL_PROMPT=0 git_backup -C "$REPO_DIR" push origin "HEAD:refs/heads/$GIT_BRANCH" >/dev/null 2>&1 \
     || die "backup push failed; check the origin configuration, token write permission and network"
   log "pushed backup"
 fi

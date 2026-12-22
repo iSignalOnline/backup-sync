@@ -38,7 +38,7 @@ register-machine: ## Create this PC's config file (identified by machine-id hash
 
 git-auth: ## Show Git personal access token setup guidance
 	@printf '%s\n' \
-	  'Set origin in a local Git config to an HTTPS URL with your username and personal access token.' \
+	  'Set origin in a local Git config to an HTTPS URL with your personal access token.' \
 	  'Initialize a new backup with: make backup-init BACKUP_GIT_CONFIG=/path/to/config' \
 	  'Give the token repository read/write access. Tokens are plaintext and may be exposed in process arguments.' \
 	  'Protect both Git config files and see README for setup and migration instructions.'

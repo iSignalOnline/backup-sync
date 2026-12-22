@@ -7,7 +7,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
-cp "$project/scripts/"{lib.sh,git-sync.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
+cp "$project/scripts/"{lib.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
 cp "$project/Makefile" "$tmp/project/"
 cp "$project/config/common.yaml" "$tmp/project/config/"
 cp "$project/config/machines/example.yaml" "$tmp/project/config/machines/"
@@ -24,12 +24,19 @@ initial="$(git -C "$tmp/seed" rev-parse HEAD)"
 
 backup="$tmp/project/.backup-repo"
 config="$tmp/supplied-git-config"
-url='https://test:dummy-token@backup.invalid/private.git'
+url='https://dummy-token@backup.invalid/private.git'
 git config --file "$config" remote.origin.url "$url"
+git config --file "$config" remote.origin.pushurl "$url"
 git config --file "$config" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 git config --file "$config" branch.main.remote origin
 git config --file "$config" branch.main.merge refs/heads/main
 git config --file "$config" "url.$tmp/private.git.insteadOf" "$url"
+
+credential="$(printf 'protocol=https\nhost=backup.invalid\nusername=dummy-token\n\n' |
+  PATH="$tmp/project/scripts:$PATH" GIT_TERMINAL_PROMPT=0 git \
+    -c credential.helper= -c credential.helper=backup-token.sh credential fill)"
+[[ "$credential" == *$'username=x-access-token\npassword=dummy-token'* ]]
+[ -z "$(printf 'username=dummy-token\n\n' | "$tmp/project/scripts/git-credential-backup-token.sh" store)" ]
 
 if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config" 2>&1)"; then
   echo "missing .env was accepted" >&2; exit 1
@@ -62,13 +69,13 @@ bad_config="$tmp/bad-git-config"
 if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$bad_config" 2>&1)"; then
   echo "Git config without origin was accepted" >&2; exit 1
 fi
-[[ "$output" == *"HTTPS URL containing a username and token"* ]]
-for bad_url in 'git@github.com:example/repo.git' 'https://github.com/example/repo.git' 'https://user@github.com/example/repo.git'; do
+[[ "$output" == *"HTTPS URL containing a token"* ]]
+for bad_url in 'git@github.com:example/repo.git' 'https://github.com/example/repo.git' 'https://user:@github.com/example/repo.git'; do
   git config --file "$bad_config" remote.origin.url "$bad_url"
   if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$bad_config" 2>&1)"; then
     echo "non-token Git URL was accepted" >&2; exit 1
   fi
-  [[ "$output" == *"HTTPS URL containing a username and token"* ]]
+  [[ "$output" == *"HTTPS URL containing a token"* ]]
   [ ! -e "$backup" ]
 done
 git config --file "$bad_config" remote.origin.url "$url"
@@ -76,7 +83,7 @@ git config --file "$bad_config" --add remote.origin.url 'https://test:dummy-toke
 if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$bad_config" 2>&1)"; then
   echo "multiple origin URLs were accepted" >&2; exit 1
 fi
-[[ "$output" == *"HTTPS URL containing a username and token"* && "$output" != *"dummy-token"* ]]
+[[ "$output" == *"HTTPS URL containing a token"* && "$output" != *"dummy-token"* ]]
 git config --file "$bad_config" --unset-all remote.origin.url
 git config --file "$bad_config" remote.origin.url "$url"
 git config --file "$bad_config" remote.origin.pushurl 'git@github.com:example/repo.git'
@@ -139,6 +146,7 @@ output="$(make --no-print-directory -C "$tmp/project" backup-init)"
 printf 'changed\n' > "$backup/state/packages.txt"
 missing_url='https://test:dummy-token@backup.invalid/missing.git'
 git -C "$backup" config remote.origin.url "$missing_url"
+git -C "$backup" config remote.origin.pushurl "$missing_url"
 git -C "$backup" config "url.$tmp/missing.git.insteadOf" "$missing_url"
 if "$tmp/project/scripts/git-sync.sh" push; then
   echo "push to missing repository unexpectedly succeeded" >&2; exit 1
@@ -146,6 +154,7 @@ fi
 retry_head="$(git -C "$backup" rev-parse HEAD)"
 [ "$retry_head" != "$(git --git-dir="$tmp/private.git" rev-parse main)" ]
 git -C "$backup" config remote.origin.url "$url"
+git -C "$backup" config remote.origin.pushurl "$url"
 "$tmp/project/scripts/git-sync.sh" push
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$retry_head" ]
 

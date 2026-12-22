@@ -150,15 +150,17 @@ file, for example `/home/your-user/backup-git-config`, with an `origin`:
     bare = false
     logallrefupdates = true
 [remote "origin"]
-    url = https://YOUR_USERNAME:YOUR_TOKEN@github.com/YOUR_USERNAME/YOUR_PRIVATE_REPO.git
+    url = https://YOUR_TOKEN@github.com/YOUR_USERNAME/YOUR_PRIVATE_REPO.git
     fetch = +refs/heads/*:refs/remotes/origin/*
 [branch "main"]
     remote = origin
     merge = refs/heads/main
 ```
 
-Replace the placeholders; use a GitHub personal access token as the HTTPS
-password, with repository contents read and write access. URL-encode any
+Replace the placeholders; the GitHub personal access token needs repository
+contents read and write access. For token-only URLs, the sync scripts supply
+the token as the HTTPS password using `x-access-token` as the username.
+`https://YOUR_USERNAME:YOUR_TOKEN@github.com/...` also works. URL-encode any
 special characters in the username or token. Match the branch section to
 `GIT_BRANCH`. Protect the source file with
 `chmod 600 /home/your-user/backup-git-config`, then run:
@@ -186,7 +188,7 @@ the config is copied. Each PC needs its own local config and access.
 For an existing backup created by an older version, first verify its
 `origin`: it may differ from the URL previously configured in `.env`.
 Edit the backup checkout's `.git/config` privately to set the intended
-HTTPS `origin` URL with username and token, remove or update any `pushurl`,
+HTTPS `origin` URL with the token, remove or update any `pushurl`,
 and run `chmod 600` on the config. Remove obsolete `GIT_REPO_URL` and
 `GIT_SSH_KEY` lines from `.env`, then explicitly enable the verified origin:
 
