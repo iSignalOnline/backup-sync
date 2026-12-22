@@ -136,7 +136,9 @@ Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
 When run interactively, Ansible prompts for the sudo password for its check
 and, if approved, again for the apply. A failed check stops the command.
 Scheduled or other non-interactive runs cannot prompt and require sudo
-authorization available without a password prompt.
+authorization available without a password prompt. Firewalld export also
+uses terminal sudo rather than a graphical authorization prompt; if it
+cannot obtain authorization, the export fails instead of saving an empty list.
 
 ## Configuration
 

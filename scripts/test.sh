@@ -184,6 +184,60 @@ else
   note "script not installed, skipping interactive Ansible check"
 fi
 
+log "firewalld export privilege handling"
+cp "$PROJECT_DIR/scripts/export-system.sh" "$apply_test/project/scripts/"
+cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
+sync:
+  system_services: false
+  firewalld: true
+  selinux: false
+  etc_files: false
+EOF
+cat > "$apply_test/bin/firewall-cmd" <<'EOF'
+#!/usr/bin/env bash
+printf 'test-zone\n'
+EOF
+cat > "$apply_test/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SUDO_TEST_ARGS"
+if [ -n "${SUDO_ASKPASS+x}" ] || [ -n "${SUDO_ASKPASS_REQUIRE+x}" ]; then exit 2; fi
+if [ "${SUDO_TEST_EXIT:-0}" != 0 ]; then exit "$SUDO_TEST_EXIT"; fi
+if [ "${1:-}" = "-n" ]; then shift; fi
+exec "$@"
+EOF
+chmod +x "$apply_test/bin/firewall-cmd" "$apply_test/bin/sudo"
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+    SUDO_ASKPASS=/fake/askpass SUDO_ASKPASS_REQUIRE=force \
+    SUDO_TEST_ARGS="$args_file" "$apply_test/project/scripts/export-system.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    [ "$(head -n 1 "$args_file")" = "-n" ] &&
+    grep -qx 'firewall-cmd' "$args_file" &&
+    grep -q 'firewalld-permanent.txt' "$apply_test/output"; then
+  note "ok  unattended firewalld export uses non-interactive sudo"
+else
+  note "FAIL unattended firewalld export"; fail=1
+fi
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+    SUDO_ASKPASS=/fake/askpass SUDO_ASKPASS_REQUIRE=force \
+    SUDO_TEST_ARGS="$args_file" SUDO_TEST_EXIT=1 \
+    "$apply_test/project/scripts/export-system.sh" </dev/null >"$apply_test/output" 2>&1; then
+  note "FAIL firewalld authorization failure was accepted"; fail=1
+elif grep -q 'could not export firewalld configuration' "$apply_test/output" &&
+    ! grep -q 'firewalld-permanent.txt' "$apply_test/output"; then
+  note "ok  failed firewalld authorization stops export"
+else
+  note "FAIL firewalld authorization failure handling"; fail=1
+fi
+if have script; then
+  printf -v export_command '%q' "$apply_test/project/scripts/export-system.sh"
+  if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+      SUDO_TEST_ARGS="$args_file" script -q -e -c "$export_command" /dev/null </dev/null >"$apply_test/output" 2>&1 &&
+      [ "$(head -n 1 "$args_file")" = "firewall-cmd" ]; then
+    note "ok  interactive firewalld export uses terminal sudo"
+  else
+    note "FAIL interactive firewalld export"; fail=1
+  fi
+fi
+
 log "Ansible exported state"
 if bash "$PROJECT_DIR/scripts/test-ansible-state.sh"; then
   note "ok  Ansible state-list handling"

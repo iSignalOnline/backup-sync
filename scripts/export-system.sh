@@ -18,8 +18,16 @@ if section_enabled system_services && have systemctl; then
 fi
 
 if section_enabled firewalld && have firewall-cmd; then
-  firewall-cmd --permanent --list-all-zones 2>/dev/null \
-    | write_file "$out/firewalld-permanent.txt" || true
+  firewall_output="$(mktemp)"
+  trap 'rm -f "$firewall_output"' EXIT
+  sudo_args=()
+  if [ ! -t 0 ]; then sudo_args+=(-n); fi
+  if env -u SUDO_ASKPASS -u SUDO_ASKPASS_REQUIRE \
+      sudo "${sudo_args[@]}" firewall-cmd --permanent --list-all-zones > "$firewall_output"; then
+    write_file "$out/firewalld-permanent.txt" < "$firewall_output"
+  else
+    die "could not export firewalld configuration; check sudo authorization and firewalld"
+  fi
   if [ -d /etc/firewalld/zones ]; then
     for f in /etc/firewalld/zones/*.xml; do
       [ -e "$f" ] || continue
