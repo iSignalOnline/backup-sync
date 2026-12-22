@@ -27,7 +27,7 @@ then:
 
 ```sh
 # Clone this project from its upstream repository, then enter its directory.
-# Create a separate PRIVATE Git repo with an initial commit on main.
+# Create a separate PRIVATE Git repo.
 cp .env.example .env
 #    edit .env: set the backup branch and optional REPO_DIR
 make install-dep DRY_RUN=1   # preview dependency installation
@@ -51,7 +51,9 @@ relative to the project directory.
 `make backup-init` prepares the private backup repository separately from
 the project code on its first run; later runs update that backup checkout.
 It creates the backup folder if necessary, but does not itself back up or
-restore the PC: `make sync` does that using the enabled settings.
+restore the PC: `make sync` does that using the enabled settings. If the
+remote has no refs, it creates and pushes an initial empty commit on
+`GIT_BRANCH`; a nonempty remote must already have that branch.
 
 ### PC 2 (the machine to bring into line)
 
@@ -155,6 +157,9 @@ file, for example `/home/your-user/backup-git-config`, with an `origin`:
 [branch "main"]
     remote = origin
     merge = refs/heads/main
+[user]
+    name = Your Name
+    email = you@example.com
 ```
 
 Replace the placeholders; the GitHub personal access token needs repository
@@ -162,16 +167,28 @@ contents read and write access. For token-only URLs, the sync scripts supply
 the token as the HTTPS password using `x-access-token` as the username.
 `https://YOUR_USERNAME:YOUR_TOKEN@github.com/...` also works. URL-encode any
 special characters in the username or token. Match the branch section to
-`GIT_BRANCH`. Protect the source file with
-`chmod 600 /home/your-user/backup-git-config`, then run:
+`GIT_BRANCH`. Set `user.name` and `user.email` to your Git commit identity
+(or configure both globally); these are required to create commits. Protect
+the source file and, if needed, add your identity to it:
+
+```sh
+chmod 600 /home/your-user/backup-git-config
+git config --file /home/your-user/backup-git-config user.name "Your Name"
+git config --file /home/your-user/backup-git-config user.email "you@example.com"
+```
+
+Then run:
 
 ```sh
 make backup-init BACKUP_GIT_CONFIG=/home/your-user/backup-git-config
 ```
 
-The command verifies non-interactive **read access** to that branch and
+The command verifies non-interactive **read access** to the branch and
 copies the config into the new checkout's `.git/config` with owner-only
-permissions. It does not verify push permission. Later runs of
+permissions. When the remote is empty, it also creates and pushes an
+initial commit, requiring token write access and matching fetch and push
+URLs. It refuses to create the branch on a nonempty remote, and does not
+otherwise verify push permission. Later runs of
 `make backup-init` and `make sync` use that checkout's `origin`; no
 `BACKUP_GIT_CONFIG` argument is needed. The supplied config is never
 installed over an existing checkout. `DRY_RUN=1` does not contact the

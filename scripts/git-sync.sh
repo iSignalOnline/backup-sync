@@ -27,6 +27,7 @@ if [ "$setup" = "1" ]; then
   log "Backup source: origin in the backup Git config (branch: $GIT_BRANCH)"
   log "This folder holds backup state, dotfiles and machine configurations."
   log "This command prepares or updates the folder; make sync backs up and restores enabled data."
+  log "An empty remote is initialized with an initial commit."
 fi
 
 if [ -n "${BACKUP_GIT_CONFIG:-}" ]; then
@@ -37,7 +38,7 @@ if [ -n "${BACKUP_GIT_CONFIG:-}" ]; then
     die "$REPO_DIR already exists and is not empty; refusing to replace its Git config"
   fi
   if is_dry_run; then
-    log "DRY-RUN: would import the Git config and verify read access to origin, branch $GIT_BRANCH"
+    log "DRY-RUN: would import the Git config, verify origin, and initialize it if empty (branch: $GIT_BRANCH)"
     exit 0
   fi
 
@@ -51,9 +52,40 @@ if [ -n "${BACKUP_GIT_CONFIG:-}" ]; then
   git -C "$staging" config --local backupSync.useOrigin true \
     || die "the supplied backup Git config is invalid"
   require_backup_origin "$staging"
-  if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" ls-remote --exit-code origin "refs/heads/$GIT_BRANCH" >/dev/null 2>&1; then
-    die "could not verify read access to origin and branch '$GIT_BRANCH'; check the Git config, token permissions, branch and network"
-  fi
+  git check-ref-format --branch "$GIT_BRANCH" >/dev/null \
+    || die "invalid backup branch name: $GIT_BRANCH"
+  remote_status=0
+  GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" ls-remote --exit-code origin "refs/heads/$GIT_BRANCH" >/dev/null 2>&1 || remote_status=$?
+  case "$remote_status" in
+    0) ;;
+    2)
+      remote_status=0
+      GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" ls-remote --exit-code origin >/dev/null 2>&1 || remote_status=$?
+      case "$remote_status" in
+        0) die "branch '$GIT_BRANCH' was not found and the remote is not empty; set GIT_BRANCH to an existing branch" ;;
+        2) ;;
+        *) die "could not inspect the remote repository; check the Git config, token permissions and network" ;;
+      esac
+      fetch_url="$(git -C "$staging" remote get-url origin)" \
+        || die "could not determine the origin fetch URL"
+      push_url="$(git -C "$staging" remote get-url --push --all origin)" \
+        || die "could not determine the origin push URL"
+      [ "$fetch_url" = "$push_url" ] \
+        || die "cannot initialize an empty remote when origin push and fetch URLs differ"
+      if ! git -C "$staging" -c user.useConfigOnly=true var GIT_AUTHOR_IDENT >/dev/null 2>&1 ||
+         ! git -C "$staging" -c user.useConfigOnly=true var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+        die "Git commit identity is missing. Add [user] name and email to the supplied Git config, or configure user.name and user.email globally; see README"
+      fi
+      log "Remote is empty; creating the initial commit on branch $GIT_BRANCH."
+      git -C "$staging" symbolic-ref HEAD "refs/heads/$GIT_BRANCH"
+      git -C "$staging" -c user.useConfigOnly=true commit --allow-empty -q -m "Initialize backup repository"
+      GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" push --quiet \
+        "--force-with-lease=refs/heads/$GIT_BRANCH:" origin "HEAD:refs/heads/$GIT_BRANCH" >/dev/null 2>&1 \
+        || die "could not initialize the empty remote; check token write permission and ensure the branch was not created concurrently"
+      log "Created the initial backup commit."
+      ;;
+    *) die "could not verify read access to origin and branch '$GIT_BRANCH'; check the Git config, token permissions, branch and network" ;;
+  esac
   log "Verified read access to origin and branch $GIT_BRANCH."
   if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$staging" fetch --quiet origin "$GIT_BRANCH" >/dev/null 2>&1; then
     die "could not fetch origin branch '$GIT_BRANCH'; check the Git config, token permissions and network"

@@ -49,7 +49,7 @@ fi
 [[ "$output" == *"BACKUP_GIT_CONFIG=/path/to/config"* ]]
 
 output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config" DRY_RUN=1)"
-[[ "$output" == *"would import the Git config and verify read access"* ]]
+[[ "$output" == *"would import the Git config, verify origin, and initialize it if empty"* ]]
 [[ "$output" != *"dummy-token"* ]]
 [[ "$output" != *$'\033['* ]]
 [ ! -e "$backup" ]
@@ -105,7 +105,7 @@ printf 'GIT_BRANCH=missing-branch\n' > "$tmp/project/.env"
 if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config" 2>&1)"; then
   echo "missing remote branch was accepted" >&2; exit 1
 fi
-[[ "$output" == *"could not verify read access"* ]]
+[[ "$output" == *"remote is not empty"* ]]
 [ ! -e "$backup" ]
 printf 'GIT_BRANCH=main\n' > "$tmp/project/.env"
 
@@ -180,5 +180,53 @@ if output="$(make --no-print-directory -C "$tmp/project" backup-init 2>&1)"; the
 fi
 [[ "$output" == *"existing backup checkout requires migration"* ]]
 git -C "$backup" config --local backupSync.useOrigin true
+make --no-print-directory -C "$tmp/project" backup-init >/dev/null
+
+git init -q --bare -b main "$tmp/empty.git"
+empty_config="$tmp/empty-git-config"
+empty_url='https://empty-token@backup.invalid/empty.git'
+git config --file "$empty_config" remote.origin.url "$empty_url"
+git config --file "$empty_config" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git config --file "$empty_config" "url.$tmp/empty.git.insteadOf" "$empty_url"
+empty_backup="$tmp/empty-backup"
+printf 'GIT_BRANCH=main\nREPO_DIR=%s\n' "$empty_backup" > "$tmp/project/.env"
+if output="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$empty_config" 2>&1)"; then
+  echo "empty remote accepted without Git identity" >&2; exit 1
+fi
+[[ "$output" == *"Git commit identity is missing"* && "$output" != *"empty-token"* ]]
+[ ! -e "$empty_backup" ]
+if git --git-dir="$tmp/empty.git" show-ref --verify --quiet refs/heads/main; then
+  echo "branch created without Git identity" >&2; exit 1
+fi
+
+git config --file "$empty_config" user.name test
+git config --file "$empty_config" user.email test@example.invalid
+git config --file "$empty_config" remote.origin.pushurl "$url"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$empty_config" 2>&1)"; then
+  echo "different push target was accepted for initialization" >&2; exit 1
+fi
+[[ "$output" == *"push and fetch URLs differ"* ]]
+[ ! -e "$empty_backup" ]
+git config --file "$empty_config" --unset remote.origin.pushurl
+
+printf '#!/bin/sh\nexit 1\n' > "$tmp/empty.git/hooks/pre-receive"
+chmod +x "$tmp/empty.git/hooks/pre-receive"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$empty_config" 2>&1)"; then
+  echo "rejected initialization push was accepted" >&2; exit 1
+fi
+[[ "$output" == *"could not initialize the empty remote"* && "$output" != *"empty-token"* ]]
+[ ! -e "$empty_backup" ]
+if git --git-dir="$tmp/empty.git" show-ref --verify --quiet refs/heads/main; then
+  echo "branch created after rejected push" >&2; exit 1
+fi
+rm -- "$tmp/empty.git/hooks/pre-receive"
+
+output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$empty_config" 2>&1)"
+[[ "$output" == *"Created the initial backup commit"* && "$output" != *"empty-token"* ]]
+[ "$(git --git-dir="$tmp/empty.git" rev-list --count main)" = 1 ]
+[ -z "$(git --git-dir="$tmp/empty.git" ls-tree --name-only main)" ]
+[ "$(git -C "$empty_backup" rev-parse HEAD)" = "$(git --git-dir="$tmp/empty.git" rev-parse main)" ]
 make --no-print-directory -C "$tmp/project" backup-init >/dev/null
 printf 'backup Git integration checks passed\n'
