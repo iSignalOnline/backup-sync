@@ -33,7 +33,7 @@ Examples:
   make help                     # this help (plain `make` does the same)
   make install-dep DRY_RUN=1    # preview dependency installation
   make backup-init              # clone/update the private backup checkout
-  make git-auth                 # show SSH and HTTPS token authentication options
+  make git-auth                 # show Git token setup guidance
   make register-machine         # create this PC's config file
   make sync DRY_RUN=1           # preview a full sync
   make sync                     # pull, apply, export, commit, push
@@ -56,7 +56,7 @@ else
 fi
 if [ "$ENV_FILE_EXISTS" = "1" ]; then
   printf '  .env            : present\n'
-  printf '  git repo        : %s\n' "$([ -n "$GIT_REPO_URL" ] || backup_uses_origin && echo configured || echo 'NOT SET')"
+  printf '  git repo        : %s\n' "$(backup_uses_origin && backup_origin_valid "$REPO_DIR" && echo configured || echo 'NOT SET')"
   printf '  git branch      : %s\n' "$GIT_BRANCH"
   printf '  repo dir        : %s\n' "$REPO_DIR"
   printf '  sync schedule   : %s\n' "$SYNC_SCHEDULE"

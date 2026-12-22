@@ -27,7 +27,7 @@ status: ## Show this PC, its config, repo state and pending changes
 	@$(SCRIPTS)/status.sh
 
 ##@ Setup
-backup-init: ## Clone/update backup, or initialize from BACKUP_GIT_CONFIG=/path/to/git-config
+backup-init: ## Set up backup from BACKUP_GIT_CONFIG=/path/to/git-config, or update it
 	@$(SCRIPTS)/git-sync.sh init
 
 install-dep: ## Install dependencies: EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq (DRY_RUN=1)
@@ -36,17 +36,12 @@ install-dep: ## Install dependencies: EPEL+CRB, git, ansible-core, chezmoi, flat
 register-machine: ## Create this PC's config file (identified by machine-id hash) from the example
 	@$(SCRIPTS)/register-machine.sh
 
-git-auth: ## Show SSH and HTTPS token authentication options for the backup repository
+git-auth: ## Show Git personal access token setup guidance
 	@printf '%s\n' \
-	  'SSH (recommended): set an SSH GIT_REPO_URL in .env.' \
-	  '  GIT_SSH_KEY is an optional path to a private SSH key, not a token.' \
-	  '  Leave it empty to use your SSH configuration or agent.' \
-	  'HTTPS: set an HTTPS GIT_REPO_URL and use a credential helper such as Git Credential Manager.' \
-	  '  When prompted, use your username and a provider-issued personal access token as the password.' \
-	  '  Give the token read/write access to the private repository; do not put it in .env or the URL.' \
-	  'Alternatively: make backup-init BACKUP_GIT_CONFIG=/path/to/config uses its origin.' \
-	  '  Tokens in that config are plaintext and may be exposed in process arguments; see README.' \
-	  'Scheduled syncs need credentials available to Git without an interactive prompt.'
+	  'Set origin in a local Git config to an HTTPS URL with your username and personal access token.' \
+	  'Initialize a new backup with: make backup-init BACKUP_GIT_CONFIG=/path/to/config' \
+	  'Give the token repository read/write access. Tokens are plaintext and may be exposed in process arguments.' \
+	  'Protect both Git config files and see README for setup and migration instructions.'
 
 ##@ Systemd
 install-systemd: ## Install + enable a systemd user timer running `make sync` on SYNC_SCHEDULE (DRY_RUN=1)

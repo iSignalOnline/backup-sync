@@ -89,8 +89,8 @@ DRY_RUN=1 "$PROJECT_DIR/scripts/install-systemd.sh" install >/dev/null && note "
 DRY_RUN=1 "$PROJECT_DIR/scripts/install-systemd.sh" uninstall >/dev/null && note "ok  uninstall-systemd DRY_RUN=1"
 "$PROJECT_DIR/scripts/help.sh" >/dev/null && note "ok  help renders"
 auth_help="$(make --no-print-directory -C "$PROJECT_DIR" git-auth)"
-if [[ "$auth_help" == *"GIT_SSH_KEY is an optional path"* &&
-      "$auth_help" == *"personal access token as the password"* ]]; then
+if [[ "$auth_help" == *"personal access token"* &&
+      "$auth_help" == *"BACKUP_GIT_CONFIG=/path/to/config"* ]]; then
   note "ok  Git authentication guidance"
 else
   note "FAIL Git authentication guidance"

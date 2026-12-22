@@ -46,11 +46,8 @@ require_tool() {
 load_env() {
   local env_file="$PROJECT_DIR/.env" line key value
   ENV_FILE_EXISTS=0
-  ENV_REPO_URL_CONFIGURED=0
-  GIT_REPO_URL="${GIT_REPO_URL:-}"
   GIT_BRANCH="${GIT_BRANCH:-main}"
   REPO_DIR="${REPO_DIR:-}"
-  GIT_SSH_KEY="${GIT_SSH_KEY:-}"
   SYNC_SCHEDULE="${SYNC_SCHEDULE:-daily}"
   if [ -f "$env_file" ]; then
     ENV_FILE_EXISTS=1
@@ -65,10 +62,9 @@ load_env() {
         \'*\') value="${value#\'}"; value="${value%\'}" ;;
       esac
       case "$key" in
-        GIT_REPO_URL|GIT_BRANCH|REPO_DIR|GIT_SSH_KEY|SYNC_SCHEDULE|DRY_RUN)
+        GIT_BRANCH|REPO_DIR|SYNC_SCHEDULE|DRY_RUN)
           # Environment / make variables win over .env for DRY_RUN
           if [ "$key" = "DRY_RUN" ] && [ "${DRY_RUN:-0}" != "0" ]; then continue; fi
-          if [ "$key" = "GIT_REPO_URL" ]; then ENV_REPO_URL_CONFIGURED=1; fi
           printf -v "$key" '%s' "$value" ;;
         *) warn "ignoring unknown .env key: $key" ;;
       esac
@@ -77,7 +73,7 @@ load_env() {
   [ -n "$REPO_DIR" ] || REPO_DIR="$PROJECT_DIR/.backup-repo"
   case "$REPO_DIR" in /*) ;; *) REPO_DIR="$PROJECT_DIR/$REPO_DIR" ;; esac
   REPO_DIR="$(realpath -m -- "$REPO_DIR")"
-  export GIT_REPO_URL GIT_BRANCH REPO_DIR GIT_SSH_KEY SYNC_SCHEDULE ENV_FILE_EXISTS
+  export GIT_BRANCH REPO_DIR SYNC_SCHEDULE ENV_FILE_EXISTS
 }
 
 require_backup_path() {
@@ -102,20 +98,24 @@ backup_uses_origin() {
 
 require_env() {
   load_env
-  [ "$ENV_FILE_EXISTS" = "1" ] || die "backup is not configured: no .env found. Copy .env.example to .env and set GIT_REPO_URL to your private backup repository"
-  if [ -n "${BACKUP_GIT_CONFIG:-}" ] || backup_uses_origin; then return; fi
-  [ -n "${GIT_REPO_URL//[[:space:]]/}" ] || die "backup is not configured: GIT_REPO_URL is empty. Set it in .env to your private backup repository"
-  [ "$GIT_REPO_URL" != "git@github.com:YOURNAME/rocky-sync-state.git" ] \
-    || die "backup is not configured: replace the example GIT_REPO_URL in .env with your private backup repository"
-  if [ "$ENV_REPO_URL_CONFIGURED" = "0" ]; then
-    warn "GIT_REPO_URL is not set in .env; using the environment value"
-  fi
+  [ "$ENV_FILE_EXISTS" = "1" ] || die "backup is not configured: no .env found. Copy .env.example to .env"
 }
 
-git_ssh_env() {
-  if [ -n "${GIT_SSH_KEY:-}" ]; then
-    export GIT_SSH_COMMAND="ssh -i $GIT_SSH_KEY -o IdentitiesOnly=yes"
-  fi
+backup_origin_valid() {
+  local dir="$1" url push_urls
+  url="$(git -C "$dir" config --local --get-all remote.origin.url 2>/dev/null)" || return 1
+  [[ "$url" != *$'\n'* && "$url" =~ ^https://[^/@:[:space:]]+:[^/@[:space:]]+@[^/@[:space:]]+/.+ ]] || return 1
+  push_urls="$(git -C "$dir" config --local --get-all remote.origin.pushurl 2>/dev/null)" || {
+    [ "$?" -eq 1 ] || return 1
+    return 0
+  }
+  while IFS= read -r url; do
+    [[ "$url" =~ ^https://[^/@:[:space:]]+:[^/@[:space:]]+@[^/@[:space:]]+/.+ ]] || return 1
+  done <<< "$push_urls"
+}
+
+require_backup_origin() {
+  backup_origin_valid "$1" || die "backup origin must have one HTTPS URL containing a username and token; any push URLs must do the same. See Git config setup in README"
 }
 
 # --- machine identity ---------------------------------------------------

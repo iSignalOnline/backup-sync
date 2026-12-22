@@ -7,7 +7,7 @@ load_env
 
 "$PROJECT_DIR/scripts/detect-machine.sh"
 printf '\n.env:       %s\n' "$([ "$ENV_FILE_EXISTS" = "1" ] && echo present || echo 'MISSING (copy .env.example to .env)')"
-printf 'git repo:   %s\n' "$([ -n "$GIT_REPO_URL" ] || backup_uses_origin && echo configured || echo 'NOT SET')"
+printf 'git repo:   %s\n' "$(backup_uses_origin && backup_origin_valid "$REPO_DIR" && echo configured || echo 'NOT SET')"
 printf 'branch:     %s\n' "$GIT_BRANCH"
 printf 'repo dir:   %s\n' "$REPO_DIR"
 printf 'schedule:   %s\n' "$SYNC_SCHEDULE"

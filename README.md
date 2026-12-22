@@ -22,16 +22,17 @@ make help            # always start here (plain `make` does the same)
 
 ### PC 1 (the machine that is already set up how you like it)
 
-For the URL-and-SSH/credential-helper workflow:
+Prepare a trusted Git config as described in [Git config setup](#git-config-setup),
+then:
 
 ```sh
 # Clone this project from its upstream repository, then enter its directory.
 # Create a separate PRIVATE Git repo with an initial commit on main.
 cp .env.example .env
-#    edit .env: set GIT_REPO_URL to the private backup repo
+#    edit .env: set the backup branch and optional REPO_DIR
 make install-dep DRY_RUN=1   # preview dependency installation
 make install-dep             # EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq
-make backup-init             # clone the private backup into .backup-repo/
+make backup-init BACKUP_GIT_CONFIG=/absolute/path/to/backup-git-config
 make register-machine        # creates .backup-repo/config/machines/<hash>.yaml
 #    edit that file: machine_name, role, what to sync, excludes
 chezmoi init --source="$PWD/.backup-repo/dotfiles"
@@ -40,49 +41,32 @@ make sync DRY_RUN=1          # preview the whole sync
 make sync                    # pull, apply, export, commit, push
 ```
 
-To use a separate Git config instead, set `GIT_REPO_URL=` in `.env`, prepare
-the config as described in [Git config setup](#git-config-setup), and replace
-the first `make backup-init` above with:
-
-```sh
-make backup-init BACKUP_GIT_CONFIG=/absolute/path/to/backup-git-config
-```
-
-Then continue with `make register-machine`. Supply the config only on the
-first setup of a new or empty backup directory.
+Supply the config only on the first setup of a new or empty backup directory.
 
 If `REPO_DIR` is set in `.env`, use that path instead of
 `.backup-repo` in the commands above and below. It must be a separate,
 dedicated checkout, not the project checkout. A relative path is
 relative to the project directory.
 
-`make backup-init` clones the private backup repository separately from
+`make backup-init` prepares the private backup repository separately from
 the project code on its first run; later runs update that backup checkout.
 It creates the backup folder if necessary, but does not itself back up or
 restore the PC: `make sync` does that using the enabled settings.
-For the URL workflow, set `GIT_REPO_URL` in `.env` to your private repository;
-the example URL is only a placeholder.
-If SSH asks you to accept a host key fingerprint, verify it against the
-Git server's published fingerprint before accepting. For GitHub, see
-[GitHub's SSH key fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
 
 ### PC 2 (the machine to bring into line)
 
-For the URL workflow:
+Prepare a trusted Git config for this PC, then:
 
 ```sh
 git clone <upstream-project-url> rocky-sync && cd rocky-sync
-cp .env.example .env         # same private GIT_REPO_URL and GIT_BRANCH
+cp .env.example .env         # set the same GIT_BRANCH
 make install-dep
-make backup-init
+make backup-init BACKUP_GIT_CONFIG=/absolute/path/to/backup-git-config
 make register-machine        # this PC gets its own config file
 chezmoi init --source="$PWD/.backup-repo/dotfiles"
 make diff                    # run Ansible check mode and show diffs; change nothing
 make sync                    # apply PC 1's state, export, commit, push
 ```
-
-For the Git config workflow, use `GIT_REPO_URL=` in this PC's `.env` and
-provide its own trusted config to `make backup-init` as shown above.
 
 ### Updating project tasks
 
@@ -92,10 +76,8 @@ the project directory. This updates tasks and scripts without pulling
 backup data into the project or changing `.env`. Run `make diff` before
 `make sync` to preview the updated tasks.
 
-Normally `make sync` pulls and pushes the private URL in `.env`, not the
-project checkout's `origin` or the backup checkout's `origin`. A checkout
-initialized from a supplied Git config instead uses its own `origin`.
-It stages only
+`make sync` pulls and pushes the backup checkout's `origin`, not the
+project checkout's `origin`. It stages only
 `state/`, `dotfiles/` and `config/machines/` in the backup checkout.
 Review sensitive data before adding it. The private repo should be
 dedicated to this backup.
@@ -135,8 +117,8 @@ with examples, and shows this PC's machine-id hash, config file and
 | `make diff` | Run Ansible check mode and show diffs; change nothing |
 | `make status` | This PC, its config, repo and timer state |
 | `make install-dep` | Install dependencies (idempotent) |
-| `make backup-init` | Clone/update the backup checkout, or initialize it from a Git config |
-| `make git-auth` | Show SSH and HTTPS token authentication options |
+| `make backup-init` | Initialize from a Git config or update the backup checkout |
+| `make git-auth` | Show Git token setup guidance |
 | `make register-machine` | Create this PC's config from the example |
 | `make install-systemd` | Install + enable the sync timer |
 | `make uninstall-systemd` | Remove the timer |
@@ -151,28 +133,14 @@ Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
 
 ### `.env` (gitignored, from `.env.example`)
 
-`GIT_REPO_URL`, `GIT_BRANCH`, `REPO_DIR` (empty = `.backup-repo/`),
-`GIT_SSH_KEY` (optional), `SYNC_SCHEDULE`, `DRY_RUN`.
+`GIT_BRANCH`, `REPO_DIR` (empty = `.backup-repo/`), `SYNC_SCHEDULE`, `DRY_RUN`.
 Scripts parse it as plain `KEY=VALUE` — it is never sourced as shell
-code. Use SSH or a Git credential helper rather than embedding credentials
-in the URL; Git itself may display URLs in diagnostics.
-
-For SSH, set `GIT_REPO_URL` to an SSH URL. `GIT_SSH_KEY` is an optional
-path to a private SSH key, not an API key; leave it empty to use your SSH
-configuration or agent. For HTTPS, use an HTTPS URL and a Git credential
-helper such as Git Credential Manager. When prompted, use your Git username
-and a provider-issued personal access token as the password; grant it
-read/write access to the private repository.
-Do not put the token in `.env` or `GIT_REPO_URL`. The separate Git config
-method below can store a token in its `origin` URL, but has additional
-security risks. Scheduled syncs require credentials available to Git
-without an interactive prompt. Run `make git-auth` for a summary.
+code. Do not put your token in `.env`. Run `make git-auth` for a summary.
 
 ### Git config setup
 
-Instead of setting `GIT_REPO_URL`, you can supply a trusted local Git config
-when creating a **new or empty** backup checkout. Set `GIT_REPO_URL=` and
-the desired `GIT_BRANCH` and `REPO_DIR` in `.env`. Create a separate config
+When creating a **new or empty** backup checkout, set the desired
+`GIT_BRANCH` and `REPO_DIR` in `.env`. Create a trusted separate config
 file, for example `/home/your-user/backup-git-config`, with an `origin`:
 
 ```ini
@@ -211,10 +179,24 @@ this mode to avoid logging the token; failures report what to check.
 The token is stored in plaintext in both config files. Anyone who can
 read them can use it. Git may also expose the URL to other local users in
 process arguments, or in output when commands are run manually or with
-tracing. Never commit or share either config; use a credential helper
-instead when possible. Only import a config you trust: Git config
+tracing. Never commit or share either config. Only import a config you trust: Git config
 can execute commands. Relative include paths may resolve differently after
 the config is copied. Each PC needs its own local config and access.
+
+For an existing backup created by an older version, first verify its
+`origin`: it may differ from the URL previously configured in `.env`.
+Edit the backup checkout's `.git/config` privately to set the intended
+HTTPS `origin` URL with username and token, remove or update any `pushurl`,
+and run `chmod 600` on the config. Remove obsolete `GIT_REPO_URL` and
+`GIT_SSH_KEY` lines from `.env`, then explicitly enable the verified origin:
+
+```sh
+git -C /absolute/path/to/backup config --local backupSync.useOrigin true
+make backup-init
+```
+
+The application checks the URL format, not whether the password is actually
+a personal access token. Git's own configuration and URL rewrites still apply.
 
 ### Per-PC config: `.backup-repo/config/machines/<hash>.yaml`
 
