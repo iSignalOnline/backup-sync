@@ -95,9 +95,15 @@ require_backup_checkout() {
     || die "REPO_DIR must be the root of a separate backup checkout: $REPO_DIR"
 }
 
+backup_uses_origin() {
+  [ -e "$REPO_DIR/.git" ] &&
+    [ "$(git -C "$REPO_DIR" config --local --get backupSync.useOrigin 2>/dev/null || true)" = "true" ]
+}
+
 require_env() {
   load_env
   [ "$ENV_FILE_EXISTS" = "1" ] || die "backup is not configured: no .env found. Copy .env.example to .env and set GIT_REPO_URL to your private backup repository"
+  if [ -n "${BACKUP_GIT_CONFIG:-}" ] || backup_uses_origin; then return; fi
   [ -n "${GIT_REPO_URL//[[:space:]]/}" ] || die "backup is not configured: GIT_REPO_URL is empty. Set it in .env to your private backup repository"
   [ "$GIT_REPO_URL" != "git@github.com:YOURNAME/rocky-sync-state.git" ] \
     || die "backup is not configured: replace the example GIT_REPO_URL in .env with your private backup repository"

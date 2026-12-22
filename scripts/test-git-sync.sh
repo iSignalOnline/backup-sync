@@ -122,4 +122,62 @@ printf 'GIT_REPO_URL=%s\nGIT_BRANCH=wrong\n' "$tmp/private.git" > "$tmp/project/
 if "$tmp/project/scripts/git-sync.sh" push; then
   echo "wrong backup branch was accepted" >&2; exit 1
 fi
+
+config="$tmp/supplied-git-config"
+git config --file "$config" remote.origin.url "$tmp/private.git"
+git config --file "$config" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git config --file "$config" branch.main.remote origin
+git config --file "$config" branch.main.merge refs/heads/main
+config_backup="$tmp/config-backup"
+printf 'GIT_REPO_URL=\nGIT_BRANCH=main\nREPO_DIR=%s\n' "$config_backup" > "$tmp/project/.env"
+output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config" DRY_RUN=1)"
+[[ "$output" == *"would import the Git config and verify read access"* ]]
+[ ! -e "$config_backup" ]
+
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$tmp/missing-config" 2>&1)"; then
+  echo "missing Git config was accepted" >&2; exit 1
+fi
+[[ "$output" == *"not a readable file"* ]]
+[ ! -e "$config_backup" ]
+
+empty_config="$tmp/empty-git-config"
+: > "$empty_config"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$empty_config" 2>&1)"; then
+  echo "Git config without origin was accepted" >&2; exit 1
+fi
+[[ "$output" == *"has no origin URL"* ]]
+[ ! -e "$config_backup" ]
+
+bad_config="$tmp/bad-git-config"
+git config --file "$bad_config" remote.origin.url "$tmp/private-secret-missing.git"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$bad_config" 2>&1)"; then
+  echo "inaccessible origin was accepted" >&2; exit 1
+fi
+[[ "$output" == *"could not verify read access"* ]]
+[[ "$output" != *"private-secret"* ]]
+[ ! -e "$config_backup" ]
+
+printf 'GIT_REPO_URL=\nGIT_BRANCH=missing-branch\nREPO_DIR=%s\n' "$config_backup" > "$tmp/project/.env"
+if output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config" 2>&1)"; then
+  echo "missing remote branch was accepted" >&2; exit 1
+fi
+[[ "$output" == *"could not verify read access"* ]]
+[ ! -e "$config_backup" ]
+printf 'GIT_REPO_URL=\nGIT_BRANCH=main\nREPO_DIR=%s\n' "$config_backup" > "$tmp/project/.env"
+
+output="$(make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config")"
+[[ "$output" == *"Verified read access to origin and branch main"* ]]
+[ "$(stat -c '%a' "$config_backup/.git/config")" = 600 ]
+[ "$(git -C "$config_backup" rev-parse HEAD)" = "$(git --git-dir="$tmp/private.git" rev-parse main)" ]
+if make --no-print-directory -C "$tmp/project" backup-init BACKUP_GIT_CONFIG="$config"; then
+  echo "existing backup Git config was overwritten" >&2; exit 1
+fi
+git -C "$config_backup" config user.name test
+git -C "$config_backup" config user.email test@example.invalid
+"$tmp/project/scripts/register-machine.sh"
+printf 'from config origin\n' > "$config_backup/state/from-config"
+"$tmp/project/scripts/git-sync.sh" push
+git --git-dir="$tmp/private.git" cat-file -e main:state/from-config
+output="$(make --no-print-directory -C "$tmp/project" backup-init)"
+[[ "$output" == *"Backup checkout already exists; updating it"* ]]
 printf 'backup Git integration checks passed\n'

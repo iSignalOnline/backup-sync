@@ -27,7 +27,7 @@ status: ## Show this PC, its config, repo state and pending changes
 	@$(SCRIPTS)/status.sh
 
 ##@ Setup
-backup-init: ## Explain and clone or update the separate private backup checkout
+backup-init: ## Clone/update backup, or initialize from BACKUP_GIT_CONFIG=/path/to/git-config
 	@$(SCRIPTS)/git-sync.sh init
 
 install-dep: ## Install dependencies: EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq (DRY_RUN=1)
@@ -44,6 +44,8 @@ git-auth: ## Show SSH and HTTPS token authentication options for the backup repo
 	  'HTTPS: set an HTTPS GIT_REPO_URL and use a credential helper such as Git Credential Manager.' \
 	  '  When prompted, use your username and a provider-issued personal access token as the password.' \
 	  '  Give the token read/write access to the private repository; do not put it in .env or the URL.' \
+	  'Alternatively: make backup-init BACKUP_GIT_CONFIG=/path/to/config uses its origin.' \
+	  '  Tokens in that config are plaintext and may be exposed in process arguments; see README.' \
 	  'Scheduled syncs need credentials available to Git without an interactive prompt.'
 
 ##@ Systemd

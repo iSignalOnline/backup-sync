@@ -56,7 +56,7 @@ else
 fi
 if [ "$ENV_FILE_EXISTS" = "1" ]; then
   printf '  .env            : present\n'
-  printf '  git repo        : %s\n' "$([ -n "$GIT_REPO_URL" ] && echo configured || echo 'NOT SET')"
+  printf '  git repo        : %s\n' "$([ -n "$GIT_REPO_URL" ] || backup_uses_origin && echo configured || echo 'NOT SET')"
   printf '  git branch      : %s\n' "$GIT_BRANCH"
   printf '  repo dir        : %s\n' "$REPO_DIR"
   printf '  sync schedule   : %s\n' "$SYNC_SCHEDULE"
