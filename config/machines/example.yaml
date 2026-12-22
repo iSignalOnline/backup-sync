@@ -8,7 +8,7 @@ role: both
 sync:
   dnf: true
   flatpak: true
-  snap: false
+  snap: true
   vscode_extensions: true
   dotfiles: true
   gnome_settings: true

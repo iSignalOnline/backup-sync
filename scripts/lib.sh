@@ -114,23 +114,33 @@ git_ssh_env() {
 
 # --- machine identity ---------------------------------------------------
 machine_hash() {
-  local id=""
-  if [ -r /etc/machine-id ]; then id="$(tr -d '[:space:]' < /etc/machine-id)"; fi
-  if [ -z "$id" ] && [ -r /var/lib/dbus/machine-id ]; then
-    id="$(tr -d '[:space:]' < /var/lib/dbus/machine-id)"
+  local id path
+  if [ "$#" -eq 0 ]; then
+    set -- /etc/machine-id /var/lib/dbus/machine-id
   fi
-  [ -n "$id" ] || die "cannot read /etc/machine-id — cannot identify this PC"
-  printf '%s' "$id" | sha256sum | cut -c1-12
+  for path in "$@"; do
+    [ -r "$path" ] || continue
+    id="$(tr -d '[:space:]' < "$path")" || continue
+    if [[ "$id" =~ ^[0-9a-f]{32}$ && "$id" != 00000000000000000000000000000000 ]]; then
+      printf '%s' "$id" | sha256sum | cut -c1-12
+      return
+    fi
+  done
+  die "no usable machine ID in /etc/machine-id or /var/lib/dbus/machine-id.
+Create a unique machine ID with: uuidgen | tr -d '-'
+Ask your system administrator to place it in /etc/machine-id; do not replace a valid existing ID."
 }
 
 machine_config_file() {
-  printf '%s/config/machines/%s.yaml' "$REPO_DIR" "$(machine_hash)"
+  local hash
+  hash="$(machine_hash)" || return 1
+  printf '%s/config/machines/%s.yaml' "$REPO_DIR" "$hash"
 }
 
 require_machine_config() {
   local cfg
   require_backup_checkout
-  cfg="$(machine_config_file)"
+  cfg="$(machine_config_file)" || return 1
   if [ ! -f "$cfg" ]; then
     die "no config for this PC (machine-id hash $(machine_hash)).
 Register it first:  make register-machine
@@ -142,10 +152,12 @@ Then edit:          $cfg"
 # --- YAML config (documented subset, via python3 stdlib only) -----------
 # cfg_get sync.dnf | cfg_bool sync.dnf | cfg_list dnf.extra_packages
 _cfg() {
+  local cfg
   require_tool python3
+  cfg="$(machine_config_file)" || return 1
   python3 "$PROJECT_DIR/scripts/config.py" \
     --common "$PROJECT_DIR/config/common.yaml" \
-    --machine "$(machine_config_file)" "$@"
+    --machine "$cfg" "$@"
 }
 cfg_get()  { _cfg get "$1"; }
 cfg_bool() { [ "$(_cfg get "$1")" = "true" ]; }

@@ -149,8 +149,17 @@ credentials available to Git without an interactive prompt. Run
 
 ### Per-PC config: `.backup-repo/config/machines/<hash>.yaml`
 
-Each PC is identified by a **sha256 hash (first 12 chars) of its
-`/etc/machine-id`**. The raw machine-id is never committed.
+Each PC is identified by a **sha256 hash (first 12 chars) of its machine
+ID**: `/etc/machine-id` is preferred, with `/var/lib/dbus/machine-id`
+used if the first is missing, unreadable, or unusable. The raw machine ID
+is never committed. The hostname is only a default display name; changing
+it does not change which config is used.
+
+If neither file has a usable ID, generate a unique one with
+`uuidgen | tr -d '-'` and ask your system administrator to place it in
+`/etc/machine-id`. Do not replace a valid existing machine ID: other
+system services may rely on it. Cloned machines must have distinct IDs.
+
 `make register-machine` creates the file in the private checkout from
 the project's `config/machines/example.yaml`; the project checkout's
 `config/common.yaml` holds shared defaults that per-PC config overrides.

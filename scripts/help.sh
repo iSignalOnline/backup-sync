@@ -51,7 +51,8 @@ if hash="$(machine_hash 2>/dev/null)"; then
     printf '  config file     : %s (MISSING — run: make register-machine)\n' "$cfg"
   fi
 else
-  printf '  machine-id hash : unavailable (cannot read /etc/machine-id)\n'
+  printf "  machine-id hash : unavailable (no usable machine ID)\n"
+  printf "  machine ID      : create one with: uuidgen | tr -d '-' and place it in /etc/machine-id\n"
 fi
 if [ "$ENV_FILE_EXISTS" = "1" ]; then
   printf '  .env            : present\n'
