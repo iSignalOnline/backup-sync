@@ -8,11 +8,6 @@ require_env
 require_tool git
 require_backup_path
 
-git_backup() {
-  PATH="$PROJECT_DIR/scripts:$PATH" git \
-    -c credential.helper= -c credential.helper=backup-token.sh "$@"
-}
-
 cmd="${1:-}"
 setup=0
 case "$cmd" in

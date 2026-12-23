@@ -16,6 +16,7 @@ sync:
 dnf:
   extra_packages: []
   exclude_packages: []
+  restore_exclude_packages: []
   # The ONLY removal path: packages listed here are removed on apply.
   # Nothing is ever auto-removed by diffing lists.
   absent_packages: []

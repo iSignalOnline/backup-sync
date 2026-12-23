@@ -90,6 +90,152 @@ else
   note "ok  machine config path fails without an ID"
 fi
 
+log "local and remote backup reset"
+reset_test="$identity_tmp/reset-test"
+mkdir -p "$reset_test/project/scripts" "$reset_test/project/.backup-repo/config/machines/nested" \
+  "$reset_test/project/.backup-repo/state" "$reset_test/outside" "$reset_test/tmp"
+cp "$PROJECT_DIR/Makefile" "$reset_test/project/"
+cp "$PROJECT_DIR/scripts/"{backup-reset.sh,lib.sh,git-credential-backup-token.sh} "$reset_test/project/scripts/"
+git -C "$reset_test/project/.backup-repo" init -q -b main
+git init -q --bare -b main "$reset_test/remote.git"
+git -C "$reset_test/project/.backup-repo" config user.name Test
+git -C "$reset_test/project/.backup-repo" config user.email test@example.invalid
+git -C "$reset_test/project/.backup-repo" config backupSync.useOrigin true
+git -C "$reset_test/project/.backup-repo" config remote.origin.url 'https://dummy-token@example.invalid/backup.git'
+git -C "$reset_test/project/.backup-repo" config "url.$reset_test/remote.git.insteadOf" 'https://dummy-token@example.invalid/backup.git'
+printf 'GIT_BRANCH=main\n' > "$reset_test/project/.env"
+printf 'keep\n' > "$reset_test/project/.backup-repo/config/machines/one.yaml"
+printf 'keep too\n' > "$reset_test/project/.backup-repo/config/machines/two.yaml"
+printf 'remove\n' > "$reset_test/project/.backup-repo/config/machines/nested/other.yaml"
+printf 'remove\n' > "$reset_test/project/.backup-repo/state/data"
+printf 'remove\n' > "$reset_test/project/.backup-repo/.hidden"
+printf 'outside\n' > "$reset_test/outside/keep"
+ln -s "$reset_test/outside" "$reset_test/project/.backup-repo/link"
+git -C "$reset_test/project/.backup-repo" add .
+git -C "$reset_test/project/.backup-repo" commit -qm 'test backup'
+reset_head="$(git -C "$reset_test/project/.backup-repo" rev-parse HEAD)"
+git -C "$reset_test/project/.backup-repo" push -q "$reset_test/remote.git" main
+if TMPDIR="$reset_test/tmp" make --no-print-directory -C "$reset_test/project" backup-reset DRY_RUN=1 \
+    > "$reset_test/output" 2>&1 &&
+    [ -f "$reset_test/project/.backup-repo/state/data" ] &&
+    [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$reset_head" ] &&
+    grep -q 'state/data' "$reset_test/output"; then
+  note "ok  backup reset preview preserves files and remote history"
+else
+  note "FAIL backup reset preview"; fail=1
+fi
+if TMPDIR="$reset_test/tmp" make --no-print-directory -C "$reset_test/project" backup-reset YES=1 \
+    </dev/null > "$reset_test/output" 2>&1; then
+  note "FAIL unconfirmed backup reset was accepted"; fail=1
+elif [ -f "$reset_test/project/.backup-repo/state/data" ] &&
+    [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$reset_head" ] &&
+    grep -q 'interactive confirmation required' "$reset_test/output"; then
+  note "ok  backup reset requires interactive confirmation even with YES=1"
+else
+  note "FAIL backup reset confirmation"; fail=1
+fi
+printf 'staged\n' > "$reset_test/project/.backup-repo/state/data"
+git -C "$reset_test/project/.backup-repo" add state/data
+if TMPDIR="$reset_test/tmp" make --no-print-directory -C "$reset_test/project" backup-reset DRY_RUN=1 \
+    > "$reset_test/output" 2>&1; then
+  note "FAIL backup reset accepted staged changes"; fail=1
+elif grep -q 'has staged changes' "$reset_test/output"; then
+  note "ok  backup reset rejects staged changes"
+else
+  note "FAIL staged backup reset handling"; fail=1
+fi
+git -C "$reset_test/project/.backup-repo" restore --staged state/data
+git -C "$reset_test/project/.backup-repo" config remote.origin.pushurl 'https://dummy-token@example.invalid/other.git'
+if TMPDIR="$reset_test/tmp" make --no-print-directory -C "$reset_test/project" backup-reset DRY_RUN=1 \
+    > "$reset_test/output" 2>&1; then
+  note "FAIL backup reset accepted a different push destination"; fail=1
+elif grep -q 'push destination matching the fetch destination' "$reset_test/output"; then
+  note "ok  backup reset rejects a different push destination"
+else
+  note "FAIL backup reset push destination handling"; fail=1
+fi
+git -C "$reset_test/project/.backup-repo" config --unset remote.origin.pushurl
+if have script; then
+  printf -v reset_command 'make --no-print-directory -C %q backup-reset' "$reset_test/project"
+  if printf 'NO\n' | TMPDIR="$reset_test/tmp" script -q -e -c "$reset_command" /dev/null > "$reset_test/output" 2>&1; then
+    note "FAIL cancelled backup reset was accepted"; fail=1
+  elif [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$reset_head" ] &&
+      [ -f "$reset_test/project/.backup-repo/state/data" ]; then
+    note "ok  cancelling backup reset leaves local and remote unchanged"
+  else
+    note "FAIL cancelled backup reset"; fail=1
+  fi
+  printf '#!/bin/sh\nexit 1\n' > "$reset_test/remote.git/hooks/pre-receive"
+  chmod +x "$reset_test/remote.git/hooks/pre-receive"
+  if printf 'RESET\n' | TMPDIR="$reset_test/tmp" script -q -e -c "$reset_command" /dev/null > "$reset_test/output" 2>&1; then
+    note "FAIL rejected backup reset push was accepted"; fail=1
+  elif grep -q 'remote reset failed' "$reset_test/output" &&
+      [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$reset_head" ] &&
+      [ "$(git -C "$reset_test/project/.backup-repo" rev-parse HEAD)" = "$reset_head" ] &&
+      [ -f "$reset_test/project/.backup-repo/state/data" ]; then
+    note "ok  rejected push preserves local files and remote"
+  else
+    note "FAIL rejected backup reset push"; fail=1
+  fi
+  rm -- "$reset_test/remote.git/hooks/pre-receive"
+  competing_head="$(printf 'concurrent update\n' | git -C "$reset_test/project/.backup-repo" \
+    commit-tree "$reset_head^{tree}" -p "$reset_head")"
+  git -C "$reset_test/project/.backup-repo" push -q "$reset_test/remote.git" \
+    "$competing_head:refs/heads/concurrent"
+  cat > "$reset_test/project/.backup-repo/.git/hooks/pre-push" <<EOF
+#!/bin/sh
+git --git-dir="$reset_test/remote.git" update-ref refs/heads/main "$competing_head" "$reset_head"
+EOF
+  chmod +x "$reset_test/project/.backup-repo/.git/hooks/pre-push"
+  if printf 'RESET\n' | TMPDIR="$reset_test/tmp" script -q -e -c "$reset_command" /dev/null > "$reset_test/output" 2>&1; then
+    note "FAIL concurrent remote update was overwritten"; fail=1
+  elif grep -q 'remote reset failed' "$reset_test/output" &&
+      [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$competing_head" ] &&
+      [ "$(git -C "$reset_test/project/.backup-repo" rev-parse HEAD)" = "$reset_head" ] &&
+      [ -f "$reset_test/project/.backup-repo/state/data" ]; then
+    note "ok  concurrent remote update is not overwritten"
+  else
+    note "FAIL concurrent remote update handling"
+    sed -n '1,30p' "$reset_test/output"
+    fail=1
+  fi
+  rm -- "$reset_test/project/.backup-repo/.git/hooks/pre-push"
+  if [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$competing_head" ]; then
+    git --git-dir="$reset_test/remote.git" update-ref refs/heads/main "$reset_head" "$competing_head"
+  fi
+  if printf 'RESET\n' | TMPDIR="$reset_test/tmp" script -q -e -c "$reset_command" /dev/null > "$reset_test/output" 2>&1 &&
+      [ -f "$reset_test/project/.backup-repo/config/machines/one.yaml" ] &&
+      [ -f "$reset_test/project/.backup-repo/config/machines/two.yaml" ] &&
+      [ ! -e "$reset_test/project/.backup-repo/config/machines/nested" ] &&
+      [ ! -e "$reset_test/project/.backup-repo/state" ] &&
+      [ ! -e "$reset_test/project/.backup-repo/.hidden" ] &&
+      [ ! -L "$reset_test/project/.backup-repo/link" ] &&
+      [ -f "$reset_test/outside/keep" ]; then
+    new_reset_head="$(git -C "$reset_test/project/.backup-repo" rev-parse HEAD)"
+    if [ "$new_reset_head" != "$reset_head" ] &&
+        [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$new_reset_head" ] &&
+        [ "$(git --git-dir="$reset_test/remote.git" rev-list --parents -n 1 main)" = "$new_reset_head" ] &&
+        [ "$(git --git-dir="$reset_test/remote.git" ls-tree -r --name-only main)" = $'config/machines/one.yaml\nconfig/machines/two.yaml' ] &&
+        [ -z "$(git -C "$reset_test/project/.backup-repo" status --porcelain)" ]; then
+      note "ok  backup reset replaces remote history with only machine YAML"
+      git --git-dir="$reset_test/remote.git" update-ref refs/heads/main "$competing_head" "$new_reset_head"
+      if printf 'RESET\n' | TMPDIR="$reset_test/tmp" script -q -e -c "$reset_command" /dev/null > "$reset_test/output" 2>&1 &&
+          [ "$(git --git-dir="$reset_test/remote.git" rev-parse main)" = "$(git -C "$reset_test/project/.backup-repo" rev-parse HEAD)" ] &&
+          [ "$(git --git-dir="$reset_test/remote.git" rev-list --count main)" = 1 ]; then
+        note "ok  remote history resets even when no local files need deletion"
+      else
+        note "FAIL reset with no local deletions"; fail=1
+      fi
+    else
+      note "FAIL backup reset commit or remote"; fail=1
+    fi
+  else
+    note "FAIL confirmed backup reset"; fail=1
+  fi
+else
+  note "script not installed, skipping interactive backup reset checks"
+fi
+
 log "dry-run smoke tests"
 DRY_RUN=1 "$PROJECT_DIR/scripts/install-dep.sh" >/dev/null && note "ok  install-dep DRY_RUN=1"
 DRY_RUN=1 "$PROJECT_DIR/scripts/install-systemd.sh" install >/dev/null && note "ok  install-systemd DRY_RUN=1"

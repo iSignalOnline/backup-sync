@@ -64,11 +64,85 @@ done
           - exported_packages == ['pkg-one', 'pkg-two']
 EOF
 } > "$tmp/packages.yml"
-if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/packages.yml" \
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_FILTER_PLUGINS="$project/system/filter_plugins" \
+    ansible-playbook -i localhost, -c local "$tmp/packages.yml" \
     -e "@$tmp/enabled.json" -e "dnf_packages_file=$state/dnf/packages.txt" > "$tmp/output" 2>&1; then
   cat "$tmp/output" >&2
   echo "populated DNF package list failed" >&2; exit 1
 fi
+
+printf '%s\n' \
+  'kmod-nvidia-580xx-6.12.0-211.el10_2' 'kmod-nvidia-legacy' \
+  'prefix-kmod-nvidia-580xx' 'pkg-exact' 'blocked-a' 'blocked-ab' \
+  'class-1' 'class-3' 'literal.name' 'literalXname' \
+  > "$state/dnf/packages.txt"
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Read exported DNF package list$/ {copy=1} /^    - name: Install DNF packages/ {copy=0} copy {print}' "$project/system/site.yml"
+  cat <<'EOF'
+    - name: Verify the filtered package list
+      ansible.builtin.assert:
+        that:
+          - packages_to_install | sort == expected_packages | sort
+EOF
+} > "$tmp/package-patterns.yml"
+cat > "$tmp/machine.yaml" <<'EOF'
+sync:
+  dnf: true
+dnf:
+  extra_packages: [extra-ok, kmod-nvidia-extra]
+  exclude_packages: [pkg-exact]
+  restore_exclude_packages:
+    - "kmod-nvidia-*"
+    - "blocked-?"
+    - "class-[12]"
+    - "literal.name"
+EOF
+python3 "$project/scripts/config.py" --common "$project/config/common.yaml" \
+  --machine "$tmp/machine.yaml" dump-json > "$tmp/patterns.json"
+cat > "$tmp/patterns-expected.json" <<'EOF'
+{"expected_packages":["prefix-kmod-nvidia-580xx","blocked-ab","class-3","literalXname","extra-ok"]}
+EOF
+cat > "$tmp/no-patterns.json" <<'EOF'
+{"sync":{"dnf":true},"dnf":{"extra_packages":["extra-ok"],"exclude_packages":["pkg-exact"]}}
+EOF
+cat > "$tmp/no-patterns-expected.json" <<'EOF'
+{"expected_packages":["kmod-nvidia-580xx-6.12.0-211.el10_2","kmod-nvidia-legacy","prefix-kmod-nvidia-580xx","blocked-a","blocked-ab","class-1","class-3","literal.name","literalXname","extra-ok"]}
+EOF
+for scenario in patterns no-patterns; do
+  if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_FILTER_PLUGINS="$project/system/filter_plugins" \
+      ansible-playbook -i localhost, -c local "$tmp/package-patterns.yml" \
+      -e "@$tmp/$scenario.json" -e "@$tmp/$scenario-expected.json" \
+      -e "dnf_packages_file=$state/dnf/packages.txt" > "$tmp/output" 2>&1; then
+    cat "$tmp/output" >&2
+    echo "DNF restore exclusions failed" >&2; exit 1
+  fi
+done
+
+cat > "$tmp/invalid-patterns.json" <<'EOF'
+{"sync":{"dnf":true},"dnf":{"restore_exclude_packages":"kmod-nvidia-*"}}
+EOF
+if ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_FILTER_PLUGINS="$project/system/filter_plugins" \
+    ansible-playbook -i localhost, -c local "$tmp/package-patterns.yml" \
+    -e "@$tmp/invalid-patterns.json" -e "dnf_packages_file=$state/dnf/packages.txt" > "$tmp/output" 2>&1; then
+  echo "invalid DNF restore exclusions were accepted" >&2; exit 1
+fi
+grep -q 'dnf.restore_exclude_packages must be a list of strings' "$tmp/output" \
+  || { cat "$tmp/output" >&2; echo "invalid exclusion error missing" >&2; exit 1; }
+
+cat > "$tmp/all-excluded.json" <<'EOF'
+{"sync":{"dnf":true,"flatpak":false,"system_services":false,"selinux":false,"firewalld":false,"etc_files":false},"dnf":{"restore_exclude_packages":["*"]}}
+EOF
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_DISPLAY_SKIPPED_HOSTS=1 \
+    ansible-playbook -i localhost, -c local "$project/system/site.yml" --check \
+    --start-at-task 'Read exported DNF package list' \
+    -e "@$tmp/all-excluded.json" -e "state_dir=$state" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2
+  echo "all-excluded DNF package list failed" >&2; exit 1
+fi
+grep -A 1 -F 'TASK [Install DNF packages (exported + extra, minus excluded)]' "$tmp/output" \
+  | grep -q 'skipping: \[localhost\]' \
+  || { cat "$tmp/output" >&2; echo "all-excluded DNF install was not skipped" >&2; exit 1; }
 
 rm -- "$state/dnf/copr-enabled.txt"
 mkdir "$state/dnf/copr-enabled.txt"

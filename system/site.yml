@@ -47,15 +47,23 @@
             .splitlines() | map('trim') | select | list }}
       when: sync.dnf | default(true)
 
+    - name: Prepare DNF package list
+      ansible.builtin.set_fact:
+        packages_to_install: >-
+          {{ (exported_packages + (dnf.extra_packages | default([])))
+            | difference(dnf.exclude_packages | default([]))
+            | exclude_package_patterns(dnf.restore_exclude_packages | default([]))
+            | unique | list }}
+      when: sync.dnf | default(true)
+
     - name: Install DNF packages (exported + extra, minus excluded)
       ansible.builtin.dnf:
-        name: >-
-          {{ (exported_packages + (dnf.extra_packages | default([])))
-            | difference(dnf.exclude_packages | default([])) | unique }}
+        name: "{{ packages_to_install }}"
         state: present
       when:
         - sync.dnf | default(true)
         - exported_packages | length > 0
+        - packages_to_install | length > 0
 
     - name: Remove ONLY explicitly absent DNF packages
       ansible.builtin.dnf:

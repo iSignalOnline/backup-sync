@@ -1,159 +1,205 @@
 # rocky-sync
 
-Sync two computers, both running **Rocky Linux 10.3**, through one
-**private backup repo**. The project code stays in a separate upstream
-checkout. Installed packages, system settings and app config
-travel as plain-text lists — never binaries, never caches.
+**Declarative, plain-text state synchronization for Rocky Linux 10.3 workstations.**
 
-- **chezmoi** — dotfiles, app config, GNOME settings, encrypted secrets
-- **Ansible** (run locally) — repos, DNF, Flatpak, services, firewalld,
-  SELinux, allowlisted `/etc` files
-- **Bash scripts + a Makefile** — the glue, in `scripts/`
+`rocky-sync` synchronizes installed packages, system configuration, and user dotfiles across multiple Rocky Linux 10.3 machines using a dedicated **private Git repository**. The upstream project codebase remains completely separated from your machine state. Only plain-text manifests, declarative configurations, and allowlisted files are tracked—never binaries or caches.
 
-There is no single tool that does all of this well on Rocky 10; this is
-the smallest combination that covers it. Rocky 10 ships **DNF4** as the
-default `dnf` (not dnf5), and this project only uses DNF4-safe commands.
+---
 
-## Quick start
+## Table of Contents
+
+- [rocky-sync](#rocky-sync)
+  - [Table of Contents](#table-of-contents)
+  - [Architecture](#architecture)
+  - [Quick Start](#quick-start)
+    - [Primary Machine (Source)](#primary-machine-source)
+    - [Secondary Machine (Target)](#secondary-machine-target)
+    - [Updating Project Tasks](#updating-project-tasks)
+    - [Migrating from a Combined Checkout](#migrating-from-a-combined-checkout)
+  - [Scheduled Synchronization](#scheduled-synchronization)
+  - [Make Targets](#make-targets)
+  - [Configuration](#configuration)
+    - [Environment Variables (`.env`)](#environment-variables-env)
+    - [Git Credentials \& Authentication](#git-credentials--authentication)
+    - [Per-Machine Configuration](#per-machine-configuration)
+  - [Synchronization Scope](#synchronization-scope)
+    - [What Is Synced](#what-is-synced)
+    - [What Is Never Synced](#what-is-never-synced)
+    - [Package Removals](#package-removals)
+  - [Managing Dotfiles with chezmoi](#managing-dotfiles-with-chezmoi)
+  - [Extending with Custom Ansible Tasks](#extending-with-custom-ansible-tasks)
+  - [Safety \& Safeguards](#safety--safeguards)
+  - [Troubleshooting](#troubleshooting)
+  - [Repository Layout](#repository-layout)
+
+---
+
+## Architecture
+
+No single tool cleanly covers both user-space dotfiles and root-level system state on Enterprise Linux. `rocky-sync` combines the minimal set of proven tools required for full coverage:
+
+| Component | Responsibility |
+| :--- | :--- |
+| **chezmoi** | User dotfiles, application configs, GNOME `dconf` settings, and age/GPG-encrypted secrets. |
+| **Ansible** (local) | Repositories, DNF packages, Flatpak apps, systemd units, `firewalld`, SELinux local policies, and allowlisted `/etc` files. |
+| **Bash + Make** | Orchestration, state exporters, safety checks, locking, and CLI interface (`scripts/`). |
+
+> **Compatibility Note:** Rocky Linux 10 ships **DNF4** as the default `dnf` binary (not DNF5). All package queries and operations in this project strictly use DNF4-compatible commands.
+
+---
+
+## Quick Start
+
+Run `make help` (or plain `make`) at any time to view grouped targets, usage examples, and the current machine's configuration status.
+
+### Primary Machine (Source)
+
+Configure a trusted Git credentials file as outlined in [Git Credentials & Authentication](#git-credentials--authentication), then run:
 
 ```sh
-make help            # always start here (plain `make` does the same)
-```
+# 1. Clone the upstream project and enter the directory
+git clone <upstream-project-url> rocky-sync && cd rocky-sync
 
-### PC 1 (the machine that is already set up how you like it)
-
-Prepare a trusted Git config as described in [Git config setup](#git-config-setup),
-then:
-
-```sh
-# Clone this project from its upstream repository, then enter its directory.
-# Create a separate PRIVATE Git repo.
+# 2. Create a separate PRIVATE Git repository for your state, then configure .env
 cp .env.example .env
-#    edit .env: set the backup branch and optional REPO_DIR
-make install-dep DRY_RUN=1   # preview dependency installation
-make install-dep             # EPEL+CRB, git, ansible-core, chezmoi, flatpak, jq
+# Edit .env to set GIT_BRANCH and an optional custom REPO_DIR
+
+# 3. Preview and install system dependencies (EPEL, CRB, git, ansible-core, chezmoi, flatpak, jq)
+make install-dep DRY_RUN=1
+make install-dep
+
+# 4. Initialize the private backup repository (supply BACKUP_GIT_CONFIG on first setup only)
 make backup-init BACKUP_GIT_CONFIG=/absolute/path/to/backup-git-config
-make register-machine        # creates .backup-repo/config/machines/<hash>.yaml
-#    edit that file: machine_name, role, what to sync, excludes
+
+# 5. Register this machine (creates .backup-repo/config/machines/<hash>.yaml)
+make register-machine
+# Edit the generated YAML to set machine_name, role, sync toggles, and exclusions
+
+# 6. Initialize chezmoi and explicitly add desired dotfiles
 chezmoi init --source="$PWD/.backup-repo/dotfiles"
-chezmoi add ~/.bashrc        # add dotfiles deliberately, one by one
-make sync DRY_RUN=1          # preview the whole sync
-make sync                    # pull, apply, export, commit, push
+chezmoi add ~/.bashrc
+
+# 7. Preview and execute the initial sync
+make sync DRY_RUN=1
+make sync
+
 ```
 
-Supply the config only on the first setup of a new or empty backup directory.
+> **Note on `REPO_DIR`:** If you set a custom `REPO_DIR` in `.env`, substitute it for `.backup-repo` in the commands above. It must point to a dedicated checkout separate from the project repository (relative paths resolve from the project root).
 
-If `REPO_DIR` is set in `.env`, use that path instead of
-`.backup-repo` in the commands above and below. It must be a separate,
-dedicated checkout, not the project checkout. A relative path is
-relative to the project directory.
+**How `make backup-init` behaves:**
 
-`make backup-init` prepares the private backup repository separately from
-the project code on its first run; later runs update that backup checkout.
-It creates the backup folder if necessary, but does not itself back up or
-restore the PC: `make sync` does that using the enabled settings. If the
-remote has no refs, it creates and pushes an initial empty commit on
-`GIT_BRANCH`; a nonempty remote must already have that branch.
-On a fresh backup, missing exported lists are treated as empty until an
-export creates them.
+* On first run, it initializes the private backup checkout independently of the project repository. Subsequent runs update that checkout.
+* It does not export or apply machine state; `make sync` handles state transfer.
+* If the remote repository is empty, it creates and pushes an initial empty commit to `GIT_BRANCH`. A non-empty remote must already contain `GIT_BRANCH`.
+* Missing state lists on a fresh repository are treated as empty until populated by an export.
 
-### PC 2 (the machine to bring into line)
+### Secondary Machine (Target)
 
-Prepare a trusted Git config for this PC, then:
+Prepare a trusted Git config for the second machine, then run:
 
 ```sh
 git clone <upstream-project-url> rocky-sync && cd rocky-sync
-cp .env.example .env         # set the same GIT_BRANCH
+cp .env.example .env         # Match GIT_BRANCH from the primary machine
 make install-dep
 make backup-init BACKUP_GIT_CONFIG=/absolute/path/to/backup-git-config
-make register-machine        # this PC gets its own config file
+make register-machine        # Generates a unique config for this machine
 chezmoi init --source="$PWD/.backup-repo/dotfiles"
-make diff                    # run Ansible check mode and show diffs; change nothing
-make sync                    # apply PC 1's state, export, commit, push
+make diff                    # Preview Ansible changes without modifying the system
+make sync                    # Apply state, export local lists, commit, and push
+
 ```
 
-### Updating project tasks
+### Updating Project Tasks
 
-Commit and push changes to the project repository as usual. On each
-target PC, update the project checkout with `git pull --ff-only` from
-the project directory. This updates tasks and scripts without pulling
-backup data into the project or changing `.env`. Run `make diff` before
-`make sync` to preview the updated tasks.
-
-`make sync` pulls and pushes the backup checkout's `origin`, not the
-project checkout's `origin`. It stages only
-`state/`, `dotfiles/` and `config/machines/` in the backup checkout.
-Review sensitive data before adding it. The private repo should be
-dedicated to this backup.
-
-For an existing combined project-and-backup checkout, first preserve a
-copy. Create a separate private backup repository, run `make backup-init`,
-then copy the existing machine configs, generated `state/`, and managed
-dotfiles into the corresponding directories in the private checkout.
-Review them before syncing; do not copy the example README files as
-chezmoi source. Reinitialize chezmoi to use the private `dotfiles/` path.
-Existing private repositories containing project code are not cleaned
-or rewritten automatically.
-
-### Run it on a schedule
+To pull upstream improvements to scripts or playbooks without affecting your `.env` or backup state:
 
 ```sh
-make install-systemd         # systemd user timer running `make sync`
-make uninstall-systemd       # remove it again
+git pull --ff-only
+make diff
+make sync
+
 ```
 
-The schedule comes from `SYNC_SCHEDULE` in `.env` (systemd `OnCalendar`
-syntax, e.g. `daily` or `*-*-* 09:00`). The timer is a **user** timer
-with `Persistent=true` and a randomised delay. For it to run while you
-are logged out: `sudo loginctl enable-linger $USER` (once).
+`make sync` interacts exclusively with the backup checkout's `origin` and stages only `state/`, `dotfiles/`, and `config/machines/`. Always review sensitive data before committing.
 
-## Make targets
+### Migrating from a Combined Checkout
 
-Run `make help` — it is generated from the Makefile itself, grouped,
-with examples, and shows this PC's machine-id hash, config file and
-`.env` status. Plain `make` prints help and changes nothing.
+If you are migrating from an older setup where project code and backup state shared a single repository:
 
-| Target | What it does |
-|---|---|
-| `make sync` | Pull → apply → export → commit + push |
-| `make export` | Export this PC's lists into the repo, no push |
-| `make apply` | Apply repo state here (Ansible `--check --diff` first) |
-| `make diff` | Run Ansible check mode and show diffs; change nothing |
-| `make status` | This PC, its config, repo and timer state |
-| `make install-dep` | Install dependencies (idempotent) |
-| `make backup-init` | Initialize from a Git config or update the backup checkout |
-| `make git-auth` | Show Git token setup guidance |
-| `make register-machine` | Create this PC's config from the example |
-| `make install-systemd` | Install + enable the sync timer |
-| `make uninstall-systemd` | Remove the timer |
-| `make test` | bash -n, shellcheck if present, help completeness, dry-runs |
-| `make help` | Help (default goal) |
+1. Back up your existing directory.
+2. Create a new, dedicated private Git repository and run `make backup-init`.
+3. Copy your existing machine configs, `state/`, and managed dotfiles into the corresponding directories inside the new private checkout (exclude example README files from `dotfiles/`).
+4. Reinitialize chezmoi to point to the new `dotfiles/` directory.
+5. Review all copied files before running `make sync`. Existing combined repositories are not modified or cleaned automatically.
 
-Every target accepts `DRY_RUN=1` (preview only). `YES=1` skips
-confirmation prompts. Examples: `make sync DRY_RUN=1`, `make apply YES=1`.
-Messages use color on supported terminals; set `NO_COLOR=1` to disable it.
+---
 
-When run interactively, Ansible prompts for the sudo password for its check
-and, if approved, again for the apply. A failed check stops the command.
-Scheduled or other non-interactive runs cannot prompt and require sudo
-authorization available without a password prompt. Firewalld export also
-uses terminal sudo rather than a graphical authorization prompt; if it
-cannot obtain authorization, the export fails instead of saving an empty list.
+## Scheduled Synchronization
+
+Automate periodic synchronization using a systemd user timer:
+
+```sh
+make install-systemd         # Install and enable the user timer
+make uninstall-systemd       # Disable and remove the user timer
+
+```
+
+* **Schedule:** Controlled by `SYNC_SCHEDULE` in `.env` using standard systemd `OnCalendar` syntax (e.g., `daily` or `*-*-* 09:00`).
+* **Behavior:** Configured with `Persistent=true` and a randomized delay.
+* **Unattended Execution:** To allow the timer to run while logged out, enable lingering once:
+```sh
+sudo loginctl enable-linger "$USER"
+
+```
+
+
+
+---
+
+## Make Targets
+
+All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation prompts). Set `NO_COLOR=1` to disable ANSI color output.
+
+| Target | Description |
+| --- | --- |
+| `make help` | Display grouped help, machine-id hash, config path, and `.env` status *(default)*. |
+| `make sync` | Full workflow: pull → apply → export → commit → push. |
+| `make export` | Export current machine state into the backup repo without pushing. |
+| `make apply` | Apply repository state locally (runs Ansible `--check --diff` first). |
+| `make diff` | Run Ansible in check mode and display diffs without making changes. |
+| `make status` | Show machine identity, config, repository, and systemd timer status. |
+| `make install-dep` | Idempotently install required system dependencies. |
+| `make backup-init` | Initialize a new backup checkout from a Git config or update an existing one. |
+| `make backup-reset` | Reset local and remote backup history to only `config/machines/*.yaml`. |
+| `make git-auth` | Display Git personal access token setup instructions. |
+| `make register-machine` | Generate a per-machine YAML config from the template. |
+| `make install-systemd` | Install and enable the systemd user sync timer. |
+| `make uninstall-systemd` | Remove the systemd user sync timer. |
+| `make test` | Run `bash -n`, `shellcheck` (if installed), help validation, and dry-run checks. |
+
+> **Privilege Escalation:** Interactive runs prompt for `sudo` during Ansible check mode and again before applying. A failed check aborts execution. Non-interactive/scheduled runs require passwordless `sudo` authorization. `firewalld` exports also require terminal `sudo` (never graphical polkit prompts) and will fail rather than write an empty list if unauthorized.
+
+> **Using `make backup-reset`:** Intended for debugging. Preview with `make backup-reset DRY_RUN=1`. After mandatory interactive confirmation (enforced even with `YES=1`), it replaces the configured remote branch with an orphan commit containing only `config/machines/*.yaml` via `--force-with-lease`, then removes other local files in the default `.backup-repo`. It refuses staged changes and does not affect custom `REPO_DIR` paths or other branches.
+
+---
 
 ## Configuration
 
-### `.env` (gitignored, from `.env.example`)
+### Environment Variables (`.env`)
 
-`GIT_BRANCH`, `REPO_DIR` (empty = `.backup-repo/`), `SYNC_SCHEDULE`, `DRY_RUN`.
-Scripts parse it as plain `KEY=VALUE` — it is never sourced as shell
-code. Do not put your token in `.env`. Run `make git-auth` for a summary.
+Copied from `.env.example` and ignored by Git. Scripts parse this file strictly as `KEY=VALUE` pairs—it is never sourced as shell code.
 
-### Git config setup
+* `GIT_BRANCH` — Target branch in the private backup repository.
+* `REPO_DIR` — Path to the backup checkout (defaults to `.backup-repo/`).
+* `SYNC_SCHEDULE` — Systemd `OnCalendar` schedule expression.
+* `DRY_RUN` — Set to `1` to default to preview mode.
 
-When creating a **new or empty** backup checkout, set the desired
-`GIT_BRANCH` and `REPO_DIR` in `.env`. Create a private copy of
-[git-cred.example](./git-cred.example), for example
-`/home/your-user/backup-git-config`, and replace its placeholders:
+> **Security:** Never store Git tokens or credentials in `.env`.
+
+### Git Credentials & Authentication
+
+For a new or empty backup checkout, copy [`git-cred.example`](https://www.google.com/search?q=./git-cred.example) to a private location (e.g., `/home/<user>/backup-git-config`) and replace the placeholder values:
 
 ```ini
 [core]
@@ -163,113 +209,140 @@ When creating a **new or empty** backup checkout, set the desired
     logallrefupdates = true
 [user]
     name = YOUR_NAME
-    email = YOUR_GITHUB_NOREPLY_ADDRESS
+    email = YOUR_GITHUB_NOREPLY_ADDRESS #see: https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-github-profile/about-your-github-profile#setting-your-commit-email-address
 [remote "origin"]
-    url = https://YOUR_TOKEN@github.com/YOUR_GITHUB_USERNAME/YOUR_PRIVATE_REPO.git
+    url = [https://YOUR_TOKEN@github.com/YOUR_GITHUB_USERNAME/YOUR_PRIVATE_REPO.git](https://YOUR_TOKEN@github.com/YOUR_GITHUB_USERNAME/YOUR_PRIVATE_REPO.git)
     fetch = +refs/heads/*:refs/remotes/origin/*
 [branch "main"]
     remote = origin
     merge = refs/heads/main
     vscode-merge-base = origin/main
+
 ```
 
-Git does not expand shell variables such as `$user` or `$token` in this file:
-replace the placeholder text with the actual values. For a GitHub no-reply
-address, use the address shown in your GitHub email settings. The
-`vscode-merge-base` entry is optional.
+**Requirements:**
 
-The GitHub personal access token needs repository contents read and write
-access. For token-only URLs, the sync scripts supply
-the token as the HTTPS password using `x-access-token` as the username.
-`https://YOUR_USERNAME:YOUR_TOKEN@github.com/...` also works. URL-encode any
-special characters in the username or token. Match the branch section to
-`GIT_BRANCH`. Set `user.name` and `user.email` to your Git commit identity
-(or configure both globally); these are required to create commits. Protect
-the source file and, if needed, add your identity to it:
+* Replace all placeholders with literal values (Git does not expand shell variables).
+* Your GitHub Personal Access Token requires **Contents: Read and Write** permissions.
+* Token-only URLs automatically use `x-access-token` as the HTTPS username; `https://USERNAME:TOKEN@github.com/...` is also supported. URL-encode special characters.
+* Match the `[branch "..."]` section to `GIT_BRANCH`.
+* Restrict permissions and verify your Git identity before initializing:
 
 ```sh
 chmod 600 /home/your-user/backup-git-config
 git config --file /home/your-user/backup-git-config user.name "Your Name"
 git config --file /home/your-user/backup-git-config user.email "you@example.com"
-```
-
-Then run:
-
-```sh
 make backup-init BACKUP_GIT_CONFIG=/home/your-user/backup-git-config
+
 ```
 
-The command verifies non-interactive **read access** to the branch and
-copies the config into the new checkout's `.git/config` with owner-only
-permissions. When the remote is empty, it also creates and pushes an
-initial commit, requiring token write access and matching fetch and push
-URLs. It refuses to create the branch on a nonempty remote, and does not
-otherwise verify push permission. Later runs of
-`make backup-init` and `make sync` use that checkout's `origin`; no
-`BACKUP_GIT_CONFIG` argument is needed. The supplied config is never
-installed over an existing checkout. `DRY_RUN=1` does not contact the
-remote or verify credentials. Network command output is suppressed in
-this mode to avoid logging the token; failures report what to check.
+`make backup-init` verifies non-interactive read access and copies the config into `.git/config` with `0600` permissions. Network output is suppressed to prevent token leakage in logs.
 
-The token is stored in plaintext in both config files. Anyone who can
-read them can use it. Git may also expose the URL to other local users in
-process arguments, or in output when commands are run manually or with
-tracing. Never commit or share either config. Only import a config you trust: Git config
-can execute commands. Relative include paths may resolve differently after
-the config is copied. Each PC needs its own local config and access.
+> **Security Warning:** Tokens are stored in plaintext in both the source config and `.git/config`. Never commit or share either file, and only import trusted Git configs (Git configuration can execute arbitrary commands). Each machine should maintain its own local config and token.
 
-For an existing backup created by an older version, first verify its
-`origin`: it may differ from the URL previously configured in `.env`.
-Edit the backup checkout's `.git/config` privately to set the intended
-HTTPS `origin` URL with the token, remove or update any `pushurl`,
-and run `chmod 600` on the config. Remove obsolete `GIT_REPO_URL` and
-`GIT_SSH_KEY` lines from `.env`, then explicitly enable the verified origin:
+**Upgrading legacy backups:** If migrating a backup created by an older version, verify and update `origin` in the backup's `.git/config`, enforce `chmod 600`, remove obsolete `GIT_REPO_URL` and `GIT_SSH_KEY` entries from `.env`, and explicitly opt in:
 
 ```sh
 git -C /absolute/path/to/backup config --local backupSync.useOrigin true
 make backup-init
+
 ```
 
-The application checks the URL format, not whether the password is actually
-a personal access token. Git's own configuration and URL rewrites still apply.
+### Per-Machine Configuration
 
-### Per-PC config: `.backup-repo/config/machines/<hash>.yaml`
+Each machine is uniquely identified by the **first 12 characters of the SHA-256 hash of its machine ID** (`/etc/machine-id`, falling back to `/var/lib/dbus/machine-id`). The raw machine ID is never committed, and changing the hostname does not affect config resolution.
 
-Each PC is identified by a **sha256 hash (first 12 chars) of its machine
-ID**: `/etc/machine-id` is preferred, with `/var/lib/dbus/machine-id`
-used if the first is missing, unreadable, or unusable. The raw machine ID
-is never committed. The hostname is only a default display name; changing
-it does not change which config is used.
+> **Cloned Machines:** Ensure every machine has a unique ID. If neither file contains a valid ID, generate one with `uuidgen | tr -d '-'` and install it in `/etc/machine-id`. Do not overwrite an existing valid machine ID.
 
-If neither file has a usable ID, generate a unique one with
-`uuidgen | tr -d '-'` and ask your system administrator to place it in
-`/etc/machine-id`. Do not replace a valid existing machine ID: other
-system services may rely on it. Cloned machines must have distinct IDs.
+`make register-machine` creates `.backup-repo/config/machines/<hash>.yaml` from `config/machines/example.yaml`. Settings override shared defaults defined in `config/common.yaml`. Sync commands will abort if no config exists for the current machine.
 
-`make register-machine` creates the file in the private checkout from
-the project's `config/machines/example.yaml`; the project checkout's
-`config/common.yaml` holds shared defaults that per-PC config overrides.
-If no config exists for this PC,
-every sync command stops and tells you to register — it never guesses.
+**Available Options:**
 
-Per-PC options: `machine_name`, `role` (`source` = export only,
-`target` = apply only, `both`), `sync.*` section toggles (`dnf`,
-`flatpak`, `snap`, `vscode_extensions`, `dotfiles`, `gnome_settings`,
-`system_services`, `firewalld`, `selinux`, `etc_files`),
-`dnf.extra/exclude/absent_packages`, `flatpak.installation`
-(`user`|`system`), `flatpak.extra/exclude_apps`,
-`flatpak.sync_app_data`, `etc_allowlist`, `dotfile_excludes`.
+* `machine_name` — Human-readable display name.
+* `role` — `source` (export only), `target` (apply only), or `both`.
+* `sync.*` — Boolean toggles for `dnf`, `flatpak`, `snap`, `vscode_extensions`, `dotfiles`, `gnome_settings`, `system_services`, `firewalld`, `selinux`, and `etc_files`.
+* `dnf` — `extra_packages`, `exclude_packages`, `restore_exclude_packages`, `absent_packages`.
+* `flatpak` — `installation` (`user` | `system`), `extra_apps`, `exclude_apps`, `sync_app_data`.
+* `etc_allowlist` & `dotfile_excludes` — Fine-grained inclusion/exclusion lists.
 
-**YAML subset supported** (parsed by `scripts/config.py`, python3
-stdlib only — no PyYAML needed): nested maps with 2-space indent,
-`true`/`false`, numbers, plain or quoted strings, inline lists
-`[a, b]`, block lists with `- item`, `#` comments. No anchors, no
-multiline strings, no tabs.
+**Supported YAML Subset:** Parsed by `scripts/config.py` using the Python 3 standard library (no PyYAML required). Supports 2-space indented nested maps, booleans, numbers, plain/quoted strings, inline lists (`[a, b]`), block lists (`- item`), and `#` comments. Anchors, multiline strings, and tabs are not supported.
 
-## Adding Ansible tasks
+To skip package names only when restoring on a particular PC, add patterns
+to that PC's machine config:
 
-The system playbook is `system/site.yml`. Add tasks under its `tasks:`
-list, using built-in Ansible modules (`ansible.builtin.*`). For example:
+```yaml
+dnf:
+  restore_exclude_packages:
+    - "kmod-nvidia-*"
+```
+
+Patterns match the whole package name and support `*`, `?`, and character
+classes such as `[0-9]`. They apply to exported and extra packages requested
+for installation, but do not change exports or uninstall packages. DNF may
+still install a matching package as a dependency. The existing
+`exclude_packages` setting continues to use exact names for export and restore.
+
+---
+
+## Synchronization Scope
+
+### What Is Synced
+
+* **DNF:** User-installed packages (`dnf repoquery --userinstalled`) and groups. Repositories (EPEL, CRB, COPRs, and third-party `.repo` references) are enabled before package installation; `rocky.repo` is never modified. Locally installed `.rpm` packages are recorded in `state/dnf/local-rpms-manifest.txt` for manual handling.
+* **Flatpak:** Remotes, applications (with scope and origin), and per-app overrides (including Flatseal). Runtimes are omitted as they pull automatically. App data (`~/.var/app/<id>`) syncs only for IDs listed in `flatpak.sync_app_data`, excluding caches and OSTree directories.
+* **Snap:** Enabled by default for export when `snap` is present; not automatically replayed on apply. Set `sync.snap: false` to disable. *(Note: Snap strict confinement relies on AppArmor and may be degraded under Rocky's SELinux.)*
+* **VS Code:** Installed extension IDs (replayed sequentially; does not replace VS Code Settings Sync).
+* **Developer Tooling:** Package lists for `pipx`, `uv tool`, `npm`, `pnpm`, and `cargo` (when installed).
+* **System Layer:** Systemd unit states (`enabled`/`disabled`/`masked`), permanent `firewalld` zones, local SELinux customizations, `sysctl.d` drop-ins, `tuned` profile, user crontab, fonts/themes inventory, and files listed in `etc_allowlist`.
+* **GNOME:** `dconf dump` output with host-specific, display, and recent-file keys pruned.
+* **Dotfiles:** Explicitly tracked files managed via `chezmoi` (see `dotfiles/README.md`).
+
+### What Is Never Synced
+
+| Excluded Category | Rationale |
+| --- | --- |
+| `~/.cache`, app caches, `/var`, logs | Large, volatile, and automatically regenerated. |
+| `machine-id`, SSH host keys | Unique machine identity. |
+| `/etc/fstab`, hostname, NetworkManager, `resolv.conf` | Hardware- and network-specific configuration. |
+| Browser profiles | Better handled by native browser sync. |
+| GPU / driver configurations | Hardware varies across machines. |
+| Plaintext SSH / GPG private keys | Each host should generate its own keys; secrets must use chezmoi age/GPG encryption. |
+
+### Package Removals
+
+Synchronization is **additive by default**. Removing a package from Machine A will not uninstall it on Machine B. To remove a package across all machines, explicitly add it to `dnf.absent_packages` in your configuration.
+
+---
+
+## Managing Dotfiles with chezmoi
+
+`chezmoi` tracks only files you explicitly add, storing their source state in `.backup-repo/dotfiles/`.
+
+```sh
+# Initialize once per machine from the project root
+chezmoi init --source="$PWD/.backup-repo/dotfiles"
+
+# Add files individually on your primary machine
+chezmoi add ~/.bashrc
+chezmoi add ~/.config/myapp/settings.ini
+
+# Inspect tracked files and repository status
+chezmoi managed
+git -C .backup-repo status --short
+
+```
+
+* **Updating:** `make sync` automatically runs `chezmoi re-add` during export. You can also update single files manually with `chezmoi re-add ~/.bashrc` and inspect changes via `git -C .backup-repo diff -- dotfiles/`.
+* **Applying:** Use `chezmoi diff` and `chezmoi apply` for dotfiles alone, or run `make apply` to preview and apply them alongside system settings.
+* **Disabling:** Set `sync.dotfiles: false` in a machine's YAML config to skip chezmoi during `make apply` and `make sync` without deleting already-managed files.
+
+> **Best Practice:** Never add entire directories like `~/.config`, caches, browser profiles, or unencrypted secrets. Configure chezmoi encryption with `age` or `GPG` before tracking sensitive files.
+
+---
+
+## Extending with Custom Ansible Tasks
+
+Add custom tasks under the `tasks:` section of `system/site.yml` using built-in Ansible modules (`ansible.builtin.*`):
 
 ```yaml
 - name: Install an optional example package
@@ -277,170 +350,47 @@ list, using built-in Ansible modules (`ansible.builtin.*`). For example:
     name: example-package
     state: present
   when: sync.example_feature | default(false)
+
 ```
 
-The `when` condition makes the task configurable. Add its toggle under
-`sync:` in both `config/common.yaml` and
-`config/machines/example.yaml`:
+1. Register the toggle (`example_feature: false`) under `sync:` in both `config/common.yaml` and `config/machines/example.yaml` to keep it disabled by default.
+2. Enable it per machine by setting `sync.example_feature: true` in that machine's private `config/machines/<hash>.yaml`.
+3. Reference exported state files via the `state_dir` playbook variable, adding a corresponding exporter in `scripts/` if needed.
+4. Prefer idempotent modules over raw shell commands so `make diff` (`--check --diff`) produces accurate previews.
 
-```yaml
-example_feature: false
-```
+---
 
-This keeps the feature off by default. To enable it on one PC, set
-`sync.example_feature: true` in that PC's
-the private checkout's `config/machines/<hash>.yaml`; set it to `false` to disable it. For a
-feature with multiple tasks, gate each task with the same condition.
-The merged config is passed to Ansible by `scripts/apply.sh`.
+## Safety & Safeguards
 
-Tasks can use config values or exported files under the backup's `state/` (the
-playbook already defines `state_dir`). If a task needs a new value
-collected from a PC, add or update an exporter under `scripts/` too.
-Prefer idempotent modules over raw commands: Ansible's `--check --diff`
-preview can show changes for modules that support check mode, while
-command-based tasks may be skipped or may not provide a useful diff.
-Run `make diff` to preview, then `make apply` to apply changes.
+* **Dry-Run Everywhere:** Every target supports `DRY_RUN=1`; always preview with `make diff` before `make apply`.
+* **Check-Before-Apply:** Ansible runs `--check --diff` and displays pending changes before modifying the system.
+* **Automatic Backups:** Overwritten files are backed up with timestamps in `backups/` (outside the Git repository).
+* **Concurrency Locking:** `flock` prevents overlapping sync executions.
+* **No Destructive Git Operations:** Merge conflicts halt synchronization and list affected files. Changes are never auto-merged or force-pushed during normal operation.
+* **Log Rotation:** Execution logs rotate in `logs/sync.log` (gitignored).
 
-## What syncs
-
-- **DNF**: manually-installed packages only
-  (`dnf repoquery --userinstalled`), groups recorded separately.
-  Repos are enabled **before** packages: EPEL + CRB, COPRs, third-party
-  `.repo` reference copies (GPG keys come from release packages;
-  `rocky.repo` is never touched). Packages installed from local `.rpm`
-  files cannot replay by name — they land in
-  `state/dnf/local-rpms-manifest.txt` for you to handle by hand.
-- **Flatpak**: remotes, apps with scope + origin, per-app overrides
-  (incl. Flatseal). Runtimes auto-pull, so they are not listed.
-  `~/.var/app/<id>` data syncs only for apps in `flatpak.sync_app_data`,
-  always excluding cache dirs. OSTree dirs are never copied.
-- **Snap**: enabled by default; exports the installed Snap list when
-  `snap` is available. The list is not automatically replayed on apply.
-  Set `sync.snap: false` in a machine's config to disable export. Existing
-  machine configs with `sync.snap: false` must be changed to enable it.
-  Snap strict confinement is AppArmor-based and may be degraded on Rocky,
-  which uses SELinux.
-- **VS Code**: extension ID list, replayed by installing each.
-  (Not Settings Sync — one method only.)
-- **pipx / uv tool / npm / pnpm / cargo**: lists, if the tool exists.
-- **System**: systemd units (enabled/disabled/masked), firewalld
-  permanent zones, SELinux **local** customisations only, `sysctl.d`
-  drop-ins, tuned profile, user crontab, fonts/themes list, and only
-  the `/etc` files in your `etc_allowlist`.
-- **GNOME**: `dconf dump` with host/display/recent-files keys pruned.
-- **Dotfiles**: chezmoi, see `dotfiles/README.md`.
-
-## Using chezmoi for dotfiles
-
-chezmoi manages only the files you explicitly add. Its source copy lives
-in the private backup's `dotfiles/`; `chezmoi apply` writes those files into your home
-directory. It does not copy or sync your whole home directory.
-
-### Set up and choose files
-
-Run this once on each PC, from the root of this repository:
-
-```sh
-chezmoi init --source="$PWD/.backup-repo/dotfiles"
-```
-
-On the PC whose settings you want to share, add files individually:
-
-```sh
-chezmoi add ~/.bashrc
-chezmoi add ~/.config/myapp/settings.ini
-chezmoi managed                 # list files chezmoi tracks
-git -C .backup-repo status --short  # see the new source files
-```
-
-`chezmoi add` copies the current file into chezmoi's source state; it
-does not remove the file from its normal location. Paths are encoded in
-the source tree: for example, `~/.bashrc` becomes `dot_bashrc`, and
-`~/.config/myapp/settings.ini` becomes
-`dot_config/myapp/settings.ini`.
-
-Add only files you understand and want to share. Do not add whole
-directories such as `~/.config`, caches, browser profiles, or private
-keys. Never store a secret as plain text: configure chezmoi encryption
-with age or GPG before adding secret files.
-
-### Update and apply files
-
-If you edit a managed file in your home directory, `make sync` runs
-`chezmoi re-add` during export to refresh its source copy. You can do
-that for one file manually as well:
-
-```sh
-chezmoi re-add ~/.bashrc
-git -C .backup-repo diff -- dotfiles/  # review the source change
-```
-
-On another PC, initialize chezmoi, preview its changes, then apply:
-
-```sh
-chezmoi init --source="$PWD/.backup-repo/dotfiles"  # once on this PC
-chezmoi diff                            # preview dotfile changes
-chezmoi apply                           # apply only the dotfiles
-```
-
-Alternatively, `make apply` previews chezmoi changes and asks before
-applying them along with the other enabled system settings. Set
-`sync.dotfiles: false` in this PC's private `config/machines/<hash>.yaml` to
-skip chezmoi during `make apply` and the automatic `make sync` export.
-This does not delete files already managed by chezmoi.
-
-## Removals
-
-Applying is **additive only**. A package disappearing from PC 1's list
-never removes it from PC 2. To remove something everywhere, add it to
-`dnf.absent_packages` in config — that is the only removal path.
-
-## Never synced (and why)
-
-`~/.cache` and every cache dir (huge, regenerable) · `/var`, logs ·
-machine-id, SSH host keys (machine identity) · `/etc/fstab`, hostname,
-NetworkManager connections, `resolv.conf` (per-machine hardware/network)
-· browser profiles (use the browser's own sync) · GPU/driver config
-(hardware may differ) · plain-text SSH/GPG private keys (each PC gets
-its own SSH key; secrets travel only age/GPG-encrypted via chezmoi).
-
-## Safety
-
-- `DRY_RUN=1` on everything; `make diff` before `make apply`.
-- Ansible always runs `--check --diff` first and shows you the diff.
-- Files are backed up (timestamped, in `backups/`, outside the repo)
-  before being overwritten.
-- A `flock` lock stops two syncs running at once.
-- Git conflicts stop the sync and name the files. Nothing is ever
-  force-pushed or auto-merged.
-- Logs rotate in `logs/sync.log` (kept out of git).
+---
 
 ## Troubleshooting
 
-- **Git conflict on pull** — both PCs changed the same list. Open the
-  named files in the repo, resolve, commit, re-run `make sync`.
-  Lists are sorted, so conflicts are usually trivial.
-- **Timer run fails on sudo** — system changes need sudo, and the timer
-  uses `sudo -n` so it never hangs on a password. Run `make apply`
-  interactively, or configure a suitable non-interactive sudo policy for
-  the Ansible commands after assessing the security implications.
-- **A package no longer exists** — Ansible reports it and continues
-  where it can. Remove it from the exporting PC or add it to
-  `dnf.exclude_packages` on the receiving PC.
-- **`chezmoi`/`ansible-core` not found in EPEL** — exact EPEL 10.3
-  package versions were not verified on a live Rocky 10.3 machine when
-  this was written. Check `dnf search chezmoi`; chezmoi also ships a
-  static binary from chezmoi.io if EPEL lags.
-- **No config for this PC** — run `make register-machine`, edit the
-  file it creates, then `make sync`.
+* **Git merge conflict on pull:** Both machines modified the same state file. Open the reported files in the backup repo, resolve the conflicts (lists are sorted to keep diffs minimal), commit, and re-run `make sync`.
+* **Systemd timer fails on `sudo`:** Scheduled runs use `sudo -n` to avoid hanging on password prompts. Run `make apply` interactively, or configure a scoped passwordless `sudo` policy for the Ansible commands after evaluating the security impact.
+* **Package no longer available in repos:** Ansible logs the error and continues where possible. Remove the package from the exporting machine or add it to `dnf.exclude_packages` on the receiving machine.
+* **`chezmoi` or `ansible-core` missing from EPEL:** Verify availability with `dnf search chezmoi`. If EPEL 10.3 lags behind, install the official static binary from [chezmoi.io](https://www.chezmoi.io/).
+* **Unregistered machine error:** Run `make register-machine`, configure the generated YAML file, and re-run `make sync`.
 
-## Layout
+---
+
+## Repository Layout
+
+```text
+Makefile            CLI entry point and targets (`make help` is default)
+.env.example        Template for local environment configuration
+config/             Shared defaults (`common.yaml`) and machine config template
+scripts/            Modular Bash scripts per task and shared helpers (`lib.sh`)
+system/site.yml     Local Ansible playbook for system-level state
+.backup-repo/       Git ignored private checkout (machine configs, dotfiles, state)
 
 ```
-Makefile            targets (make help is the default)
-.env.example        copy to .env, fill in your private repo
-config/             shared defaults + example machine config
-scripts/            one bash script per job, lib.sh shared helpers
-system/site.yml     Ansible playbook for the system layer
-.backup-repo/       ignored private checkout: machine config, dotfiles, state
+
 ```

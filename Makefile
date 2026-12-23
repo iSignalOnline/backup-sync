@@ -38,10 +38,10 @@ register-machine: ## Create this PC's config file (identified by machine-id hash
 
 git-auth: ## Show Git personal access token setup guidance
 	@printf '%s\n' \
-	  'Set origin in a local Git config to an HTTPS URL with your personal access token.' \
-	  'Initialize a new backup with: make backup-init BACKUP_GIT_CONFIG=/path/to/config' \
-	  'Give the token repository read/write access. Tokens are plaintext and may be exposed in process arguments.' \
-	  'Protect both Git config files and see README for setup and migration instructions.'
+		'Set origin in a local Git config to an HTTPS URL with your personal access token.' \
+		'Initialize a new backup with: make backup-init BACKUP_GIT_CONFIG=/path/to/config' \
+		'Give the token repository read/write access. Tokens are plaintext and may be exposed in process arguments.' \
+		'Protect both Git config files and see README for setup and migration instructions.'
 
 ##@ Systemd
 install-systemd: ## Install + enable a systemd user timer running `make sync` on SYNC_SCHEDULE (DRY_RUN=1)
@@ -51,11 +51,14 @@ uninstall-systemd: ## Disable and remove the systemd user service + timer (DRY_R
 	@$(SCRIPTS)/install-systemd.sh uninstall
 
 ##@ Maintenance
+backup-reset: ## Reset local and remote backup to machine YAML configs, replacing branch history (DRY_RUN=1)
+	@$(SCRIPTS)/backup-reset.sh
+
 test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run smoke tests
 	@$(SCRIPTS)/test.sh
 
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
 
-.PHONY: sync export apply diff status backup-init install-dep register-machine git-auth \
+.PHONY: sync export apply diff status backup-init backup-reset install-dep register-machine git-auth \
         install-systemd uninstall-systemd test help

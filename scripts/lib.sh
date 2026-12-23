@@ -96,6 +96,11 @@ backup_uses_origin() {
     [ "$(git -C "$REPO_DIR" config --local --get backupSync.useOrigin 2>/dev/null || true)" = "true" ]
 }
 
+git_backup() {
+  PATH="$PROJECT_DIR/scripts:$PATH" git \
+    -c credential.helper= -c credential.helper=backup-token.sh "$@"
+}
+
 require_env() {
   load_env
   [ "$ENV_FILE_EXISTS" = "1" ] || die "backup is not configured: no .env found. Copy .env.example to .env"

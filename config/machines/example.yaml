@@ -18,10 +18,12 @@ sync:
   etc_files: true
 
 dnf:
-  # Always install these on this PC, even if the other PC does not have them:
+  # Install these on this PC, unless excluded:
   extra_packages: []
-  # Never install these on this PC (e.g. hardware-specific drivers):
+  # Exact package names excluded from export and restore:
   exclude_packages: []
+  # Restore-only name patterns; quote wildcards, e.g. "kmod-nvidia-*".
+  restore_exclude_packages: []
   # Explicitly remove these on apply. The only removal path — nothing is
   # ever auto-removed because it disappeared from the other PC's list.
   absent_packages: []

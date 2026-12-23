@@ -1,15 +1,23 @@
 {
     "cSpell.words": [
+        "chezmoi",
         "copr",
+        "dbus",
         "fileglob",
+        "filemode",
         "firewalld",
+        "logallrefupdates",
+        "myapp",
         "noninteractive",
         "pipx",
         "pycache",
         "repolist",
         "repoquery",
+        "repositoryformatversion",
+        "rpms",
         "setsebool",
         "splitlines",
-        "userinstalled"
+        "userinstalled",
+        "uuidgen"
     ]
 }
