@@ -254,7 +254,7 @@ log "Ansible privilege handling"
 apply_test="$identity_tmp/apply-test"
 mkdir -p "$apply_test/project/scripts" "$apply_test/project/config" \
   "$apply_test/backup/config/machines" "$apply_test/bin"
-cp "$PROJECT_DIR/scripts/"{apply.sh,lib.sh,config.py} "$apply_test/project/scripts/"
+cp "$PROJECT_DIR/scripts/"{apply.sh,lib.sh,config.py,permissions.py} "$apply_test/project/scripts/"
 cp "$PROJECT_DIR/config/common.yaml" "$apply_test/project/config/"
 git init -q "$apply_test/backup"
 cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
@@ -387,6 +387,20 @@ fi
 log "Ansible exported state"
 if bash "$PROJECT_DIR/scripts/test-ansible-state.sh"; then
   note "ok  Ansible state-list handling"
+else
+  fail=1
+fi
+
+log "permissions metadata"
+if python3 "$PROJECT_DIR/scripts/test-permissions.py"; then
+  note "ok  permissions metadata"
+else
+  fail=1
+fi
+
+log "browser backup"
+if python3 "$PROJECT_DIR/scripts/test-browsers.py"; then
+  note "ok  browser backup"
 else
   fail=1
 fi

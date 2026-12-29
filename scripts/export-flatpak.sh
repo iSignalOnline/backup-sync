@@ -14,6 +14,9 @@ if ! have flatpak; then warn "flatpak not found, skipping Flatpak export"; exit 
 out="$(ensure_state_dir flatpak)"
 tmp_excl="$(mktemp)"; trap 'rm -f "$tmp_excl"' EXIT
 cfg_list flatpak.exclude_apps > "$tmp_excl"
+permissions_paths="$(mktemp)"
+permissions_json="$(mktemp)"
+trap 'rm -f -- "$tmp_excl" "$permissions_paths" "$permissions_json"' EXIT
 
 flatpak remotes --columns=name,url,options 2>/dev/null | write_file "$out/remotes.txt" || true
 
@@ -26,10 +29,14 @@ for base in "$HOME/.local/share/flatpak/overrides" /var/lib/flatpak/overrides; d
   [ -d "$base" ] || continue
   for f in "$base"/*; do
     [ -f "$f" ] || continue
+    [ ! -L "$f" ] || die "not a regular Flatpak override file: $f"
     # shellcheck disable=SC2094 # write_file reads stdin to a temp file first; dest is in repo state
     write_file "$out/overrides/$(basename "$f")" < "$f"
+    printf '%s\0%s\0' "$(basename "$f")" "$f" >> "$permissions_paths"
   done
 done
+python3 "$PROJECT_DIR/scripts/permissions.py" capture < "$permissions_paths" > "$permissions_json"
+write_file "$out/override-permissions.json" < "$permissions_json"
 
 # App data only for apps explicitly listed in flatpak.sync_app_data,
 # always excluding cache directories.

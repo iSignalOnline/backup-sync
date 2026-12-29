@@ -178,7 +178,8 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | `make uninstall-systemd` | Remove the systemd user sync timer. |
 | `make test` | Run `bash -n`, `shellcheck` (if installed), help validation, and dry-run checks. |
 
-> **Privilege Escalation:** Interactive runs prompt for `sudo` during Ansible check mode and again before applying. A failed check aborts execution. Non-interactive/scheduled runs require passwordless `sudo` authorization. `firewalld` exports also require terminal `sudo` (never graphical polkit prompts) and will fail rather than write an empty list if unauthorized.
+> **Privilege Escalation:** Interactive runs prompt for `sudo` during Ansible check mode and again before applying. A failed check aborts execution. Non-interactive/scheduled runs require passwordless `sudo` authorization. `firewalld` exports require `sudo`; reading a protected allowlisted file and changing user-file ownership may also require it. Failed authorization stops the operation.
+> The latter file operations use `sudo -A`; configure a sudo askpass helper for interactive authorization if passwordless access is unavailable.
 
 > **Using `make backup-reset`:** Intended for debugging. Preview with `make backup-reset DRY_RUN=1`. After mandatory interactive confirmation (enforced even with `YES=1`), it replaces the configured remote branch with an orphan commit containing only `config/machines/*.yaml` via `--force-with-lease`, then removes other local files in the default `.backup-repo`. It refuses staged changes and does not affect custom `REPO_DIR` paths or other branches.
 
@@ -193,6 +194,7 @@ Copied from `.env.example` and ignored by Git. Scripts parse this file strictly 
 * `GIT_BRANCH` — Target branch in the private backup repository.
 * `REPO_DIR` — Path to the backup checkout (defaults to `.backup-repo/`).
 * `SYNC_SCHEDULE` — Systemd `OnCalendar` schedule expression.
+* `BACKUP_OWNER` — Target owner for restored dotfiles and Flatpak overrides. Defaults to the user running the command or systemd user service. Set it in `.env` for scheduled runs; an environment variable overrides `.env`.
 * `DRY_RUN` — Set to `1` to default to preview mode.
 
 > **Security:** Never store Git tokens or credentials in `.env`.
@@ -260,7 +262,8 @@ Each machine is uniquely identified by the **first 12 characters of the SHA-256 
 
 * `machine_name` — Human-readable display name.
 * `role` — `source` (export only), `target` (apply only), or `both`.
-* `sync.*` — Boolean toggles for `dnf`, `flatpak`, `snap`, `vscode_extensions`, `dotfiles`, `gnome_settings`, `system_services`, `firewalld`, `selinux`, and `etc_files`.
+* `sync.*` — Boolean toggles for `dnf`, `flatpak`, `snap`, `vscode_extensions`, `dotfiles`, `gnome_settings`, `system_services`, `firewalld`, `selinux`, `etc_files`, and `browsers`.
+* `browsers.<chrome|firefox|tor|edge>` — `enabled` and `profile_paths` (see [Browsers](#browsers)).
 * `dnf` — `extra_packages`, `exclude_packages`, `restore_exclude_packages`, `absent_packages`.
 * `flatpak` — `installation` (`user` | `system`), `extra_apps`, `exclude_apps`, `sync_app_data`.
 * `etc_allowlist` & `dotfile_excludes` — Fine-grained inclusion/exclusion lists.
@@ -296,6 +299,40 @@ still install a matching package as a dependency. The existing
 * **System Layer:** Systemd unit states (`enabled`/`disabled`/`masked`), permanent `firewalld` zones, local SELinux customizations, `sysctl.d` drop-ins, `tuned` profile, user crontab, fonts/themes inventory, and files listed in `etc_allowlist`.
 * **GNOME:** `dconf dump` output with host-specific, display, and recent-file keys pruned.
 * **Dotfiles:** Explicitly tracked files managed via `chezmoi` (see `dotfiles/README.md`).
+* **Browsers:** Settings, bookmarks, and extension lists for Chrome, Edge, Firefox, and Tor Browser (see below).
+
+### Browsers
+
+Set `sync.browsers: false` to disable all of them, or `browsers.<name>.enabled: false` for one. Default profile locations for DNF, Snap, and Flatpak installs are listed in [`config/machines/example.yaml`](config/machines/example.yaml); `profile_paths` replaces them. When several profiles exist, only the most recently used one is synced, and it can be restored into a differently packaged install.
+
+| Browser | Synced | Limits |
+| --- | --- | --- |
+| Chrome, Edge | Bookmarks, selected preferences, extension list | Homepage, search engine, and startup pages are protected by the browser and not synced. |
+| Firefox, Tor | Selected preferences, bookmarks backup, `userChrome.css`, `userContent.css`, file handlers, containers, extension list | Bookmarks are restored manually: apply writes `synced-bookmarks.jsonlz4` into the profile; load it with *Manage Bookmarks → Import and Backup → Restore → Choose File*. |
+
+* Passwords, cookies, history, and sessions are never exported. Bookmarks and settings are stored **unencrypted** in the private repository.
+* Extensions are listed for reference and not reinstalled.
+* Close the browser before `make apply`; a running browser is skipped and its incoming changes are not overwritten by export.
+* Firefox writes its bookmarks backups periodically (about daily), so new bookmarks may sync with a delay.
+* Apply restores only changes received since this machine last synced. If both machines changed the same file, the incoming one wins and the local copy is saved under `backups/`.
+* With `role: both`, declining a restore keeps export of that file paused until it is applied.
+
+### File Permissions
+
+Exports record permission bits and source owner/group names in JSON alongside
+the files. On apply, allowlisted `/etc` files and firewalld zone files retain
+their source owner; dotfiles and Flatpak overrides use `BACKUP_OWNER`, or the
+current service user by default. The restored group is the selected owner's
+primary group. The owner and its primary group must exist on the target.
+Tracked dotfile symlinks retain their ownership without changing their targets.
+ACLs, extended attributes and SELinux labels are not included in this metadata.
+
+Existing backups need a fresh `make export` and `./scripts/git-sync.sh push`
+on the source before applying: missing permission metadata fails explicitly
+rather than guessing. Allowlisted `/etc` entries must be regular files, not
+symlinks. `BACKUP_OWNER` does not change the service account or its home
+directory; that account must still be able to read and update the managed
+files and backup checkout.
 
 ### What Is Never Synced
 
@@ -304,7 +341,7 @@ still install a matching package as a dependency. The existing
 | `~/.cache`, app caches, `/var`, logs | Large, volatile, and automatically regenerated. |
 | `machine-id`, SSH host keys | Unique machine identity. |
 | `/etc/fstab`, hostname, NetworkManager, `resolv.conf` | Hardware- and network-specific configuration. |
-| Browser profiles | Better handled by native browser sync. |
+| Full browser profiles (passwords, cookies, history) | Sensitive and binary; use native browser sync. Only the [items above](#browsers) are synced. |
 | GPU / driver configurations | Hardware varies across machines. |
 | Plaintext SSH / GPG private keys | Each host should generate its own keys; secrets must use chezmoi age/GPG encryption. |
 

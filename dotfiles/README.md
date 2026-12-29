@@ -34,3 +34,6 @@ Rules:
 - `make sync` runs `chezmoi re-add` (refresh already-managed files from
   this PC) on export and `chezmoi apply` on apply. Adding *new* files
   stays a deliberate manual step.
+- Exports record managed file and directory modes separately from Git.
+  Apply assigns them to `BACKUP_OWNER` (or the current service user) and
+  that user's primary group. The service user still needs access to them.

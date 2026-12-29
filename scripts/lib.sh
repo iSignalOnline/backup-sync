@@ -49,6 +49,7 @@ load_env() {
   GIT_BRANCH="${GIT_BRANCH:-main}"
   REPO_DIR="${REPO_DIR:-}"
   SYNC_SCHEDULE="${SYNC_SCHEDULE:-daily}"
+  BACKUP_OWNER="${BACKUP_OWNER:-}"
   if [ -f "$env_file" ]; then
     ENV_FILE_EXISTS=1
     while IFS= read -r line || [ -n "$line" ]; do
@@ -62,18 +63,20 @@ load_env() {
         \'*\') value="${value#\'}"; value="${value%\'}" ;;
       esac
       case "$key" in
-        GIT_BRANCH|REPO_DIR|SYNC_SCHEDULE|DRY_RUN)
+        GIT_BRANCH|REPO_DIR|SYNC_SCHEDULE|DRY_RUN|BACKUP_OWNER)
           # Environment / make variables win over .env for DRY_RUN
           if [ "$key" = "DRY_RUN" ] && [ "${DRY_RUN:-0}" != "0" ]; then continue; fi
+          if [ "$key" = "BACKUP_OWNER" ] && [ -n "$BACKUP_OWNER" ]; then continue; fi
           printf -v "$key" '%s' "$value" ;;
         *) warn "ignoring unknown .env key: $key" ;;
       esac
     done < "$env_file"
   fi
   [ -n "$REPO_DIR" ] || REPO_DIR="$PROJECT_DIR/.backup-repo"
+  [ -n "$BACKUP_OWNER" ] || BACKUP_OWNER="$(id -un)"
   case "$REPO_DIR" in /*) ;; *) REPO_DIR="$PROJECT_DIR/$REPO_DIR" ;; esac
   REPO_DIR="$(realpath -m -- "$REPO_DIR")"
-  export GIT_BRANCH REPO_DIR SYNC_SCHEDULE ENV_FILE_EXISTS
+  export GIT_BRANCH REPO_DIR SYNC_SCHEDULE BACKUP_OWNER ENV_FILE_EXISTS
 }
 
 require_backup_path() {

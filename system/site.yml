@@ -16,6 +16,9 @@
     flatpak_remotes_file: "{{ state_dir }}/flatpak/remotes.txt"
     system_units_file: "{{ state_dir }}/system/units-system.txt"
     selinux_booleans_file: "{{ state_dir }}/system/selinux-booleans-local.txt"
+    backup_permissions:
+      etc: {}
+      zones: {}
   tasks:
     # ---------- repos BEFORE packages ----------
     - name: Enable EPEL
@@ -111,11 +114,13 @@
     # ---------- firewalld ----------
     - name: Restore firewalld zone files
       ansible.builtin.copy:
-        src: "{{ item }}"
-        dest: "/etc/firewalld/zones/{{ item | basename }}"
-        mode: "0644"
+        src: "{{ state_dir }}/system/firewalld-zones/{{ item.key }}"
+        dest: "/etc/firewalld/zones/{{ item.key }}"
+        mode: "{{ item.value.mode }}"
+        owner: "{{ item.value.owner }}"
+        group: "{{ item.value.group }}"
         backup: true
-      with_fileglob: "{{ state_dir }}/system/firewalld-zones/*.xml"
+      loop: "{{ backup_permissions.zones | dict2items }}"
       notify: Reload firewalld
       when: sync.firewalld | default(true)
 
@@ -134,10 +139,11 @@
       ansible.builtin.copy:
         src: "{{ state_dir }}/system/etc{{ item | regex_replace('^/etc', '') }}"
         dest: "{{ item }}"
-        mode: preserve
+        mode: "{{ backup_permissions.etc[item].mode }}"
+        owner: "{{ backup_permissions.etc[item].owner }}"
+        group: "{{ backup_permissions.etc[item].group }}"
         backup: true
       loop: "{{ etc_allowlist | default([]) }}"
-      failed_when: false
       when: sync.etc_files | default(true)
 
   handlers:

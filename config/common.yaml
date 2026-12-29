@@ -12,6 +12,23 @@ sync:
   firewalld: true
   selinux: true
   etc_files: true
+  browsers: true
+
+# Settings, bookmarks and extension lists only; never passwords, cookies or
+# history. An empty profile_paths means the default dnf/snap/flatpak locations.
+browsers:
+  chrome:
+    enabled: true
+    profile_paths: []
+  firefox:
+    enabled: true
+    profile_paths: []
+  tor:
+    enabled: true
+    profile_paths: []
+  edge:
+    enabled: true
+    profile_paths: []
 
 dnf:
   extra_packages: []

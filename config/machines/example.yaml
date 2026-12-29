@@ -1,7 +1,7 @@
 # Per-PC config. `make register-machine` copies this to
 # the private checkout's config/machines/<machine-id-hash>.yaml — edit that copy.
 # The raw machine-id is never committed; only its sha256 hash names the file.
-machine_name: my-pc
+machine_name: laptop-msi
 # role: source = only export | target = only apply | both = export and apply
 role: both
 
@@ -16,6 +16,41 @@ sync:
   firewalld: true
   selinux: true
   etc_files: true
+  browsers: true
+
+# Browser settings, bookmarks and extension lists (never passwords, cookies or
+# history). Leave profile_paths empty to use the default locations shown below.
+# To override, list profile folders or the folders containing them (~ and *
+# work); this replaces the defaults. If several exist, the most recently used
+# one is synced.
+#   profile_paths:
+#     - ~/.config/google-chrome/Profile 1
+browsers:
+  chrome:
+    enabled: true
+    # ~/.config/google-chrome
+    # ~/.var/app/com.google.Chrome/config/google-chrome
+    profile_paths: []
+  firefox:
+    enabled: true
+    # ~/.mozilla/firefox
+    # ~/.config/mozilla/firefox
+    # ~/snap/firefox/common/.mozilla/firefox
+    # ~/.var/app/org.mozilla.firefox/.mozilla/firefox
+    # ~/.var/app/org.mozilla.firefox/config/mozilla/firefox
+    profile_paths: []
+  tor:
+    enabled: true
+    # <dir> = Browser/TorBrowser/Data/Browser/profile.default
+    # ~/.local/share/torbrowser/tbb/*/tor-browser*/<dir>
+    # ~/.var/app/org.torproject.torbrowser-launcher/data/torbrowser/tbb/*/tor-browser*/<dir>
+    # ~/tor-browser*/<dir>
+    profile_paths: []
+  edge:
+    enabled: true
+    # ~/.config/microsoft-edge
+    # ~/.var/app/com.microsoft.Edge/config/microsoft-edge
+    profile_paths: []
 
 dnf:
   # Install these on this PC, unless excluded:

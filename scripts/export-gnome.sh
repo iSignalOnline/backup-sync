@@ -26,6 +26,17 @@ if section_enabled dotfiles; then
     # New files are added deliberately by you:  chezmoi add ~/.config/foo
     # Secrets must be age/GPG-encrypted via chezmoi, never plain text.
     run chezmoi --source="$REPO_DIR/dotfiles" re-add
+    managed_paths="$(mktemp)"
+    permissions_paths="$(mktemp)"
+    permissions_json="$(mktemp)"
+    trap 'rm -f -- "$managed_paths" "$permissions_paths" "$permissions_json"' EXIT
+    chezmoi --source="$REPO_DIR/dotfiles" managed --include=files,dirs,symlinks \
+      --path-style=relative -0 > "$managed_paths"
+    while IFS= read -r -d '' path; do
+      printf '%s\0%s\0' "$path" "$HOME/$path" >> "$permissions_paths"
+    done < "$managed_paths"
+    python3 "$PROJECT_DIR/scripts/permissions.py" capture < "$permissions_paths" > "$permissions_json"
+    write_file "$(state_dir)/dotfiles-permissions.json" < "$permissions_json"
   else
     warn "chezmoi not found, skipping dotfiles export (run: make install-dep)"
   fi

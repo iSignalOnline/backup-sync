@@ -13,7 +13,7 @@ if [ "$role" = "target" ]; then
   exit 0
 fi
 
-for s in export-dnf export-flatpak export-vscode export-extras export-system export-gnome; do
+for s in export-dnf export-flatpak export-vscode export-extras export-system export-gnome export-browsers; do
   log "== $s =="
   "$PROJECT_DIR/scripts/$s.sh"
 done

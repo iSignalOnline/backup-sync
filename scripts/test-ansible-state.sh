@@ -144,6 +144,51 @@ grep -A 1 -F 'TASK [Install DNF packages (exported + extra, minus excluded)]' "$
   | grep -q 'skipping: \[localhost\]' \
   || { cat "$tmp/output" >&2; echo "all-excluded DNF install was not skipped" >&2; exit 1; }
 
+dest="$tmp/etc/managed.conf"
+mkdir -p "$(dirname "$dest")" "$state/system/etc$(dirname "$dest")"
+printf 'exported\n' > "$state/system/etc$dest"
+printf 'existing\n' > "$dest"
+chmod 0600 "$dest"
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Restore allowlisted \/etc files$/ {copy=1} /^  handlers:$/ {copy=0} copy {print}' "$project/system/site.yml"
+} > "$tmp/etc-restore.yml"
+cat > "$tmp/etc-restore.json" <<EOF
+{"sync":{"etc_files":true},"etc_allowlist":["$dest"],"backup_permissions":{"etc":{"$dest":{"mode":"0640","owner":"$(id -u)","group":"$(id -g)"}}}}
+EOF
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/etc-restore.yml" \
+    --check -e "@$tmp/etc-restore.json" -e "state_dir=$state" > "$tmp/output" 2>&1 ||
+    [ "$(stat -c '%a' "$dest")" != 600 ]; then
+  cat "$tmp/output" >&2
+  echo "/etc permission preview failed or changed the target" >&2; exit 1
+fi
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/etc-restore.yml" \
+    -e "@$tmp/etc-restore.json" -e "state_dir=$state" > "$tmp/output" 2>&1 ||
+    [ "$(stat -c '%a' "$dest")" != 640 ] ||
+    [ "$(cat "$dest")" != exported ]; then
+  cat "$tmp/output" >&2
+  echo "/etc file permissions or contents were not restored" >&2; exit 1
+fi
+
+mkdir -p "$tmp/firewalld"
+printf 'zone\n' > "$state/system/firewalld-zones/test.xml"
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Restore firewalld zone files$/ {copy=1} /^    # ---------- SELinux/ {copy=0} copy {print}' "$project/system/site.yml" \
+    | sed "s@/etc/firewalld/zones/@$tmp/firewalld/@"
+  printf '%s\n' '  handlers:' '    - name: Reload firewalld' '      ansible.builtin.debug:' '        msg: reload'
+} > "$tmp/zone-restore.yml"
+cat > "$tmp/zone-restore.json" <<EOF
+{"sync":{"firewalld":true},"backup_permissions":{"zones":{"test.xml":{"mode":"0640","owner":"$(id -u)","group":"$(id -g)"}}}}
+EOF
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/zone-restore.yml" \
+    -e "@$tmp/zone-restore.json" -e "state_dir=$state" > "$tmp/output" 2>&1 ||
+    [ "$(stat -c '%a' "$tmp/firewalld/test.xml")" != 640 ] ||
+    [ "$(cat "$tmp/firewalld/test.xml")" != zone ]; then
+  cat "$tmp/output" >&2
+  echo "firewalld zone permissions or contents were not restored" >&2; exit 1
+fi
+
 rm -- "$state/dnf/copr-enabled.txt"
 mkdir "$state/dnf/copr-enabled.txt"
 if run_playbook "$tmp/enabled.json"; then

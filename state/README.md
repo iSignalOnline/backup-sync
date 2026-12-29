@@ -1,7 +1,7 @@
 # state/ — exported lists
 
 Generated in the private backup checkout's `state/` directory by
-`make export` / `make sync`. Plain-text lists only:
+`make export` / `make sync`. Lists, file payloads, and JSON permission metadata:
 
 - `dnf/` — manually-installed packages, groups, enabled repos/COPRs,
   third-party `.repo` reference copies, local-RPM manifest
@@ -12,6 +12,8 @@ Generated in the private backup checkout's `state/` directory by
 - `system/` — systemd units, firewalld, SELinux local changes,
   sysctl.d, tuned, cron, fonts/themes, allowlisted /etc files
 - `gnome/` — pruned `dconf dump`
+- `browsers/` — per-browser settings, bookmarks, extension lists
+- `dotfiles-permissions.json` — metadata for managed dotfiles
 
 These files are the sync payload: commit them, and the other PC
 replays them. Edit config in `config/`, not these generated files
