@@ -635,6 +635,59 @@ else
   fail=1
 fi
 
+log "make zip cleanup"
+if have zip; then
+  zip_test="$identity_tmp/zip-test"
+  zip_dir="$zip_test/sample-dir"
+  mkdir -p "$zip_dir/sub"
+  cp "$PROJECT_DIR/Makefile" "$zip_dir/"
+  printf 'a\n' > "$zip_dir/a.txt"
+  printf 'b\n' > "$zip_dir/sub/b.txt"
+  printf 'keep\n' > "$zip_dir/keep.zip"
+  printf 'old1\n' > "$zip_dir/sample-dir-20260101-010101.zip"
+  printf 'old2\n' > "$zip_dir/sample-dir-20260102-020202.zip"
+  if make --no-print-directory -C "$zip_dir" zip > "$zip_test/output" 2>&1; then
+    first_zip="$(find "$zip_dir" -maxdepth 1 -type f -name 'sample-dir-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].zip' -print)"
+    first_zip_count="$(printf '%s\n' "$first_zip" | sed '/^$/d' | wc -l)"
+    if [ ! -e "$zip_dir/sample-dir-20260101-010101.zip" ] &&
+        [ ! -e "$zip_dir/sample-dir-20260102-020202.zip" ] &&
+        [ -f "$zip_dir/keep.zip" ] &&
+        [ "$first_zip_count" = 1 ] &&
+        python3 - "$first_zip" <<'EOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    names = set(zf.namelist())
+assert "a.txt" in names, names
+assert "sub/b.txt" in names, names
+assert not any(n.startswith("sample-dir-") and n.endswith(".zip") for n in names), names
+EOF
+    then
+      note "ok  make zip removes old archives and excludes them from the new zip"
+      if make --no-print-directory -C "$zip_dir" zip ZIP_NAME=sample-dir-20991231-235959.zip > "$zip_test/output" 2>&1 &&
+          [ ! -e "$first_zip" ] &&
+          [ -f "$zip_dir/sample-dir-20991231-235959.zip" ] &&
+          [ -f "$zip_dir/keep.zip" ] &&
+          python3 - "$zip_dir/sample-dir-20991231-235959.zip" <<'EOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    names = set(zf.namelist())
+assert not any(n.startswith("sample-dir-") and n.endswith(".zip") for n in names), names
+EOF
+      then
+        note "ok  make zip with explicit ZIP_NAME replaces prior generated archive"
+      else
+        note "FAIL make zip explicit ZIP_NAME"; fail=1
+      fi
+    else
+      note "FAIL make zip cleanup or archive contents"; fail=1
+    fi
+  else
+    note "FAIL make zip execution"; fail=1
+  fi
+else
+  note "zip not installed, skipping make zip checks"
+fi
+
 log "backup Git integration"
 if bash "$PROJECT_DIR/scripts/test-git-sync.sh"; then
   note "ok  backup Git integration"

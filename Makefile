@@ -66,12 +66,19 @@ backup-reset: ## Reset local and remote backup to machine YAML configs, replacin
 test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run smoke tests
 	@$(SCRIPTS)/test.sh
 
-ZIP_NAME ?= $(notdir $(CURDIR))-$(shell date +%Y%m%d-%H%M%S).zip
-zip: ## Zip everything in the working directory into ZIP_NAME (default: <folder>-<date-time>.zip)
-	@command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)"; exit 1; }
-	@rm -f "$(ZIP_NAME)"
-	@zip -r "$(ZIP_NAME)" . -x "$(ZIP_NAME)"
-	@echo "Created $(ZIP_NAME)"
+ZIP_PREFIX := $(notdir $(CURDIR))
+ZIP_NAME ?= $(ZIP_PREFIX)-$(shell date +%Y%m%d-%H%M%S).zip
+zip: ## Replace previous archives and zip the working directory into ZIP_NAME (default: <folder>-<date-time>.zip)
+	@set -euo pipefail; \
+	command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)"; exit 1; }; \
+	zip_name="$(ZIP_NAME)"; \
+	zip_rel="$${zip_name#./}"; \
+	shopt -s nullglob; \
+	old_zips=("$(ZIP_PREFIX)"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].zip); \
+	if [ "$${#old_zips[@]}" -gt 0 ]; then rm -f -- "$${old_zips[@]}"; fi; \
+	rm -f -- "$$zip_name"; \
+	zip -r "$$zip_name" . -x "$$zip_name" "$$zip_rel" "./$$zip_rel"; \
+	echo "Created $$zip_name"
 
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
