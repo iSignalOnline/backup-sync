@@ -10,7 +10,6 @@ files:
   - ~/.config/readline
   - ~/.gitconfig
   - ~/.config/git/config
-  - ~/.ssh/config
   - ~/.vimrc
   - ~/.config/nvim
   - ~/.tmux.conf
