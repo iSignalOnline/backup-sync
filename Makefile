@@ -70,7 +70,7 @@ ZIP_NAME ?= $(notdir $(CURDIR))-$(shell date +%Y%m%d-%H%M%S).zip
 zip: ## Zip everything in the working directory into ZIP_NAME (default: <folder>-<date-time>.zip)
 	@command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)"; exit 1; }
 	@rm -f "$(ZIP_NAME)"
-	@zip -r "$(ZIP_NAME)" . -x "$(ZIP_NAME)" ".git/*"
+	@zip -r "$(ZIP_NAME)" . -x "$(ZIP_NAME)"
 	@echo "Created $(ZIP_NAME)"
 
 help: ## Show this help (also the default: plain `make` changes nothing)
