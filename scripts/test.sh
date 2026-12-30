@@ -653,6 +653,7 @@ if have zip; then
         [ ! -e "$zip_dir/sample-dir-20260102-020202.zip" ] &&
         [ -f "$zip_dir/keep.zip" ] &&
         [ "$first_zip_count" = 1 ] &&
+        grep -Eq '^Created sample-dir-[0-9]{8}-[0-9]{6}\.zip \([0-9]+ B\)$' "$zip_test/output" &&
         python3 - "$first_zip" <<'EOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:
@@ -662,11 +663,13 @@ assert "sub/b.txt" in names, names
 assert not any(n.startswith("sample-dir-") and n.endswith(".zip") for n in names), names
 EOF
     then
-      note "ok  make zip removes old archives and excludes them from the new zip"
+      note "ok  make zip removes old archives, excludes them, and prints size"
+      python3 -c 'import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(os.urandom(2048))' "$zip_dir/payload.bin"
       if make --no-print-directory -C "$zip_dir" zip ZIP_NAME=sample-dir-20991231-235959.zip > "$zip_test/output" 2>&1 &&
           [ ! -e "$first_zip" ] &&
           [ -f "$zip_dir/sample-dir-20991231-235959.zip" ] &&
           [ -f "$zip_dir/keep.zip" ] &&
+          grep -Eq '^Created sample-dir-20991231-235959\.zip \([0-9]+\.[0-9]{2} KB\)$' "$zip_test/output" &&
           python3 - "$zip_dir/sample-dir-20991231-235959.zip" <<'EOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:

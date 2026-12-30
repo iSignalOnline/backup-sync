@@ -78,7 +78,9 @@ zip: ## Replace previous archives and zip the working directory into ZIP_NAME (d
 	if [ "$${#old_zips[@]}" -gt 0 ]; then rm -f -- "$${old_zips[@]}"; fi; \
 	rm -f -- "$$zip_name"; \
 	zip -r "$$zip_name" . -x "$$zip_name" "$$zip_rel" "./$$zip_rel"; \
-	echo "Created $$zip_name"
+	zip_bytes="$$(stat -c '%s' -- "$$zip_name")"; \
+	zip_size="$$(awk -v b="$$zip_bytes" 'BEGIN { b += 0; split("B KB MB GB TB", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } if (i == 1) printf "%d %s", b, u[i]; else printf "%.2f %s", b, u[i] }')"; \
+	echo "Created $$zip_name ($$zip_size)"
 
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
