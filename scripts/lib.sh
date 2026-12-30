@@ -179,6 +179,16 @@ cfg_list() { _cfg list "$1"; }
 
 section_enabled() { cfg_bool "sync.$1"; }
 
+dotfiles_source_available() {
+  local source="$REPO_DIR/dotfiles"
+  if [ -d "$source" ]; then return 0; fi
+  if [ -e "$source" ] || [ -L "$source" ]; then
+    die "dotfiles source is not a directory: $source"
+  fi
+  log "dotfiles source not found; skipping chezmoi (initialize it before adding dotfiles)"
+  return 1
+}
+
 # State (exported lists) lives in the repo so it travels between PCs.
 state_dir() { printf '%s/state' "$REPO_DIR"; }
 

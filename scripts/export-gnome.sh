@@ -21,7 +21,9 @@ if section_enabled gnome_settings; then
 fi
 
 if section_enabled dotfiles; then
-  if have chezmoi; then
+  if ! have chezmoi; then
+    warn "chezmoi not found, skipping dotfiles export (run: make install-dep)"
+  elif dotfiles_source_available; then
     # Re-add already-managed files so edits on this PC flow into the repo.
     # New files are added deliberately by you:  chezmoi add ~/.config/foo
     # Secrets must be age/GPG-encrypted via chezmoi, never plain text.
@@ -37,8 +39,6 @@ if section_enabled dotfiles; then
     done < "$managed_paths"
     python3 "$PROJECT_DIR/scripts/permissions.py" capture < "$permissions_paths" > "$permissions_json"
     write_file "$(state_dir)/dotfiles-permissions.json" < "$permissions_json"
-  else
-    warn "chezmoi not found, skipping dotfiles export (run: make install-dep)"
   fi
 fi
 

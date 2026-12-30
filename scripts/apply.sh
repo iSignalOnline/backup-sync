@@ -77,7 +77,7 @@ else
 fi
 
 # --- dotfiles via chezmoi ------------------------------------------------
-if section_enabled dotfiles && have chezmoi; then
+if section_enabled dotfiles && have chezmoi && dotfiles_source_available; then
   managed_paths="$(mktemp)"
   temporary_files+=("$managed_paths")
   chezmoi --source="$REPO_DIR/dotfiles" managed --include=files,dirs,symlinks \

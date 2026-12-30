@@ -330,6 +330,80 @@ else
   note "script not installed, skipping interactive Ansible check"
 fi
 
+log "missing and existing chezmoi sources"
+cp "$PROJECT_DIR/scripts/export-gnome.sh" "$apply_test/project/scripts/"
+mkdir -p "$apply_test/home"
+cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
+role: both
+sync:
+  dotfiles: true
+  flatpak: false
+  vscode_extensions: false
+  gnome_settings: false
+EOF
+cat > "$apply_test/bin/chezmoi" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$2" >> "$CHEZMOI_TEST_CALLS"
+if [ "$2" = "${CHEZMOI_TEST_FAIL:-}" ]; then exit 1; fi
+if [ "$2" = state ]; then printf '{"entryState": {}}\n'; fi
+EOF
+chmod +x "$apply_test/bin/chezmoi"
+chezmoi_calls="$apply_test/chezmoi-calls"
+for dry_run in 0 1; do
+  : > "$chezmoi_calls"
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      DRY_RUN="$dry_run" ANSIBLE_TEST_ARGS="$args_file" CHEZMOI_TEST_CALLS="$chezmoi_calls" \
+      "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1 &&
+      grep -q 'dotfiles source not found; skipping chezmoi' "$apply_test/output" &&
+      PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      DRY_RUN="$dry_run" CHEZMOI_TEST_CALLS="$chezmoi_calls" \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1 &&
+      grep -q 'dotfiles source not found; skipping chezmoi' "$apply_test/output" &&
+      [ ! -s "$chezmoi_calls" ] && [ ! -e "$apply_test/backup/dotfiles" ]; then
+    note "ok  missing source skipped during apply and export (DRY_RUN=$dry_run)"
+  else
+    note "FAIL missing chezmoi source (DRY_RUN=$dry_run)"; fail=1
+  fi
+done
+
+mkdir "$apply_test/backup/dotfiles"
+: > "$chezmoi_calls"
+if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=0 ANSIBLE_TEST_ARGS="$args_file" CHEZMOI_TEST_CALLS="$chezmoi_calls" \
+    "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=0 CHEZMOI_TEST_CALLS="$chezmoi_calls" \
+    "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    grep -qx managed "$chezmoi_calls" && grep -qx diff "$chezmoi_calls" &&
+    grep -qx apply "$chezmoi_calls" && grep -qx re-add "$chezmoi_calls"; then
+  note "ok  existing source is applied and exported"
+else
+  note "FAIL existing chezmoi source"; fail=1
+fi
+if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=0 ANSIBLE_TEST_ARGS="$args_file" CHEZMOI_TEST_CALLS="$chezmoi_calls" CHEZMOI_TEST_FAIL=diff \
+    "$apply_test/project/scripts/apply.sh" </dev/null >"$apply_test/output" 2>&1 ||
+    PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=0 CHEZMOI_TEST_CALLS="$chezmoi_calls" CHEZMOI_TEST_FAIL=re-add \
+    "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1; then
+  note "FAIL chezmoi errors were accepted"; fail=1
+else
+  note "ok  chezmoi errors stop apply and export"
+fi
+rmdir "$apply_test/backup/dotfiles"
+printf 'not a directory\n' > "$apply_test/backup/dotfiles"
+for script_name in apply.sh export-gnome.sh; do
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      DRY_RUN=1 ANSIBLE_TEST_ARGS="$args_file" CHEZMOI_TEST_CALLS="$chezmoi_calls" \
+      "$apply_test/project/scripts/$script_name" </dev/null >"$apply_test/output" 2>&1; then
+    note "FAIL $script_name accepted an invalid chezmoi source"; fail=1
+  elif grep -q 'dotfiles source is not a directory' "$apply_test/output"; then
+    note "ok  $script_name rejects an invalid chezmoi source"
+  else
+    note "FAIL $script_name invalid source error"; fail=1
+  fi
+done
+
 log "firewalld export privilege handling"
 cp "$PROJECT_DIR/scripts/export-system.sh" "$apply_test/project/scripts/"
 cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'

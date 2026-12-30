@@ -371,6 +371,7 @@ git -C .backup-repo status --short
 
 * **Updating:** `make sync` automatically runs `chezmoi re-add` during export. You can also update single files manually with `chezmoi re-add ~/.bashrc` and inspect changes via `git -C .backup-repo diff -- dotfiles/`.
 * **Applying:** Use `chezmoi diff` and `chezmoi apply` for dotfiles alone, or run `make apply` to preview and apply them alongside system settings.
+* **Empty backup:** If the dotfiles source directory does not exist, apply and export skip chezmoi. Initialize it and add files as shown above to start syncing dotfiles.
 * **Disabling:** Set `sync.dotfiles: false` in a machine's YAML config to skip chezmoi during `make apply` and `make sync` without deleting already-managed files.
 
 > **Best Practice:** Never add entire directories like `~/.config`, caches, browser profiles, or unencrypted secrets. Configure chezmoi encryption with `age` or `GPG` before tracking sensitive files.
