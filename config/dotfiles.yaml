@@ -16,4 +16,3 @@ files:
   - ~/.config/tmux
   - ~/.config/alacritty
   - ~/.config/kitty
-  - ~/.local/bin
