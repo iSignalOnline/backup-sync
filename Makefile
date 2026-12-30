@@ -63,8 +63,15 @@ backup-reset: ## Reset local and remote backup to machine YAML configs, replacin
 test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run smoke tests
 	@$(SCRIPTS)/test.sh
 
+ZIP_NAME ?= $(notdir $(CURDIR))-$(shell date +%Y%m%d-%H%M%S).zip
+zip: ## Zip everything in the working directory into ZIP_NAME (default: <folder>-<date-time>.zip)
+	@command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)"; exit 1; }
+	@rm -f "$(ZIP_NAME)"
+	@zip -r "$(ZIP_NAME)" . -x "$(ZIP_NAME)" ".git/*"
+	@echo "Created $(ZIP_NAME)"
+
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
 
 .PHONY: sync backup restore export apply diff status backup-init backup-reset install-dep register-machine git-auth \
-        install-systemd uninstall-systemd test help
+        install-systemd uninstall-systemd test zip help
