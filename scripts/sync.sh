@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Full sync: lock -> pull -> apply -> export -> commit+push.
+# Sync, backup, or restore under a shared lock.
 # Safe to run from the systemd timer: non-interactive sudo does not prompt.
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
+
+mode="${1:-sync}"
+case "$mode" in
+  sync|backup|restore) ;;
+  *) die "usage: sync.sh [sync|backup|restore]" ;;
+esac
+[ "$#" -le 1 ] || die "usage: sync.sh [sync|backup|restore]"
 
 # Rotating log (keep last 5, ~1MB each) when not a dry run.
 LOG_DIR="$PROJECT_DIR/logs"
@@ -29,11 +36,34 @@ fi
 require_env
 require_backup_checkout
 require_machine_config >/dev/null
-log "sync starting for $(cfg_get machine_name) ($(machine_hash)), role=$(cfg_get role), DRY_RUN=$DRY_RUN"
+log "$mode starting for $(cfg_get machine_name) ($(machine_hash)), role=$(cfg_get role), DRY_RUN=$DRY_RUN"
 
+if [ "$mode" = "backup" ]; then
+  git -C "$REPO_DIR" diff --cached --quiet \
+    || die "backup checkout has staged changes; review and commit or unstage them before backup"
+  changes="$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- config/machines state dotfiles)"
+  [ -z "$changes" ] || die "backup data has uncommitted changes; review and commit or remove them before backup"
+fi
 "$PROJECT_DIR/scripts/git-sync.sh" pull
-"$PROJECT_DIR/scripts/apply.sh"
-"$PROJECT_DIR/scripts/export.sh"
-"$PROJECT_DIR/scripts/git-sync.sh" push
+if [ "$mode" = "backup" ] && ! is_dry_run; then
+  local_head="$(git -C "$REPO_DIR" rev-parse HEAD)"
+  remote_head="$(git -C "$REPO_DIR" rev-parse FETCH_HEAD)"
+  [ "$local_head" = "$remote_head" ] \
+    || die "backup checkout has unpublished commits; review and push them separately before backup"
+fi
+case "$mode" in
+  sync)
+    "$PROJECT_DIR/scripts/apply.sh"
+    "$PROJECT_DIR/scripts/export.sh"
+    "$PROJECT_DIR/scripts/git-sync.sh" push
+    ;;
+  backup)
+    "$PROJECT_DIR/scripts/export.sh" --ignore-role
+    "$PROJECT_DIR/scripts/git-sync.sh" push
+    ;;
+  restore)
+    "$PROJECT_DIR/scripts/apply.sh" --ignore-role
+    ;;
+esac
 
-log "sync complete"
+log "$mode complete"

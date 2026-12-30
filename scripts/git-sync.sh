@@ -113,7 +113,7 @@ if [ "$cmd" = "pull" ]; then
   if ! GIT_TERMINAL_PROMPT=0 git_backup -C "$REPO_DIR" pull --rebase origin "$GIT_BRANCH" >/dev/null 2>&1; then
     warn "backup pull failed; check the origin configuration, credentials, network and conflicts. Conflicted files:"
     git -C "$REPO_DIR" diff --name-only --diff-filter=U
-    die "resolve the problem in $REPO_DIR, then re-run make sync. Nothing was forced."
+    die "resolve the problem in $REPO_DIR, then retry. Nothing was forced."
   fi
   log "backup checkout up to date"
 else

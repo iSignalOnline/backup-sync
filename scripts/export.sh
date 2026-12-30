@@ -8,13 +8,17 @@ load_env
 require_machine_config >/dev/null
 
 role="$(cfg_get role)"
-if [ "$role" = "target" ]; then
+if [ "$role" = "target" ] && [ "${1:-}" != "--ignore-role" ]; then
   log "role=target for this PC: export skipped"
   exit 0
 fi
 
 for s in export-dnf export-flatpak export-vscode export-extras export-system export-gnome export-browsers; do
   log "== $s =="
-  "$PROJECT_DIR/scripts/$s.sh"
+  if [ "$s" = "export-browsers" ] && [ "${1:-}" = "--ignore-role" ]; then
+    "$PROJECT_DIR/scripts/$s.sh" --ignore-role
+  else
+    "$PROJECT_DIR/scripts/$s.sh"
+  fi
 done
 log "export complete"

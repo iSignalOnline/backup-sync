@@ -404,6 +404,67 @@ for script_name in apply.sh export-gnome.sh; do
   fi
 done
 
+log "explicit backup and restore role overrides"
+cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
+role: source
+sync:
+  dotfiles: false
+  flatpak: false
+  vscode_extensions: false
+  gnome_settings: false
+  browsers: false
+EOF
+: > "$args_file"
+if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=1 ANSIBLE_TEST_ARGS="$args_file" "$apply_test/project/scripts/apply.sh" \
+    </dev/null >"$apply_test/output" 2>&1 && [ ! -s "$args_file" ] &&
+    PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+    DRY_RUN=1 ANSIBLE_TEST_ARGS="$args_file" "$apply_test/project/scripts/apply.sh" --ignore-role \
+    </dev/null >"$apply_test/output" 2>&1 && grep -qx -- '--check' "$args_file"; then
+  note "ok  restore overrides source role while ordinary apply respects it"
+else
+  note "FAIL restore role override"; fail=1
+fi
+
+cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
+role: target
+sync:
+  browsers: true
+EOF
+cp "$PROJECT_DIR/scripts/"{export.sh,export-browsers.sh} "$apply_test/project/scripts/"
+for exporter in export-dnf export-flatpak export-vscode export-extras export-system export-gnome; do
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${0##*/}" >> "$EXPORT_TEST_CALLS"\n' \
+    > "$apply_test/project/scripts/$exporter.sh"
+  chmod +x "$apply_test/project/scripts/$exporter.sh"
+done
+python_path="$(command -v python3)"
+cat > "$apply_test/bin/python3" <<EOF
+#!/usr/bin/env bash
+if [[ "\$1" = */browsers.py ]]; then
+  printf '%s\n' "\$@" > "\$BROWSER_TEST_ARGS"
+else
+  exec "$python_path" "\$@"
+fi
+EOF
+chmod +x "$apply_test/bin/python3"
+export_calls="$apply_test/export-calls"
+browser_args="$apply_test/browser-args"
+: > "$export_calls"
+if PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+    EXPORT_TEST_CALLS="$export_calls" BROWSER_TEST_ARGS="$browser_args" \
+    "$apply_test/project/scripts/export.sh" </dev/null >"$apply_test/output" 2>&1 &&
+    [ ! -s "$export_calls" ] && [ ! -e "$browser_args" ] &&
+    PATH="$apply_test/bin:$PATH" REPO_DIR="$apply_test/backup" DRY_RUN=1 \
+    EXPORT_TEST_CALLS="$export_calls" BROWSER_TEST_ARGS="$browser_args" \
+    "$apply_test/project/scripts/export.sh" --ignore-role </dev/null >"$apply_test/output" 2>&1 &&
+    [ "$(wc -l < "$export_calls")" = 6 ] &&
+    grep -qx -- '--role' "$browser_args" && grep -qx source "$browser_args"; then
+  note "ok  backup overrides target role, including browser export"
+else
+  note "FAIL backup role override"; fail=1
+fi
+rm -- "$apply_test/bin/python3"
+
 log "firewalld export privilege handling"
 cp "$PROJECT_DIR/scripts/export-system.sh" "$apply_test/project/scripts/"
 cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'

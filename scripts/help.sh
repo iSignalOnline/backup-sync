@@ -35,6 +35,8 @@ Examples:
   make backup-init              # clone/update the private backup checkout
   make git-auth                 # show Git token setup guidance
   make register-machine         # create this PC's config file
+  make backup                   # export and push without applying
+  make restore                  # pull and apply without exporting
   make sync DRY_RUN=1           # preview a full sync
   make sync                     # pull, apply, export, commit, push
   make install-systemd          # run `make sync` on a schedule

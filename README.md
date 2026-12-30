@@ -165,6 +165,8 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | --- | --- |
 | `make help` | Display grouped help, machine-id hash, config path, and `.env` status *(default)*. |
 | `make sync` | Full workflow: pull → apply → export → commit → push. |
+| `make backup` | Pull → export this machine → commit → push; never applies remote state. |
+| `make restore` | Pull → apply backup state; never exports or pushes. |
 | `make export` | Export current machine state into the backup repo without pushing. |
 | `make apply` | Apply repository state locally (runs Ansible `--check --diff` first). |
 | `make diff` | Run Ansible in check mode and display diffs without making changes. |
@@ -177,6 +179,22 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | `make install-systemd` | Install and enable the systemd user sync timer. |
 | `make uninstall-systemd` | Remove the systemd user sync timer. |
 | `make test` | Run `bash -n`, `shellcheck` (if installed), help validation, and dry-run checks. |
+
+`make backup` and `make restore` override the machine's `role`, but still honor
+the enabled sections and exclusions. Backup state is shared between machines:
+backup can replace shared state with this machine's exported values, including
+browser settings that have not been restored locally. Dotfiles must already be
+added to chezmoi. Restore applies the shared state using the existing additive
+restore rules.
+
+Before `make backup`, commit or otherwise resolve existing changes under
+`state/`, `dotfiles/`, and `config/machines/`, including a newly registered
+machine config; it also refuses any staged changes. This prevents unrelated
+existing changes from being included in the backup. After pulling, backup also
+refuses unpublished commits; review and push those separately before retrying.
+It does not reset or delete changes. Both workflows use the same lock as
+`make sync`. In dry-run mode the pull is only previewed, so restore previews the
+current local checkout and backup cannot check for unpublished commits.
 
 > **Privilege Escalation:** Interactive runs prompt for `sudo` during Ansible check mode and again before applying. A failed check aborts execution. Non-interactive/scheduled runs require passwordless `sudo` authorization. `firewalld` exports require `sudo`; reading a protected allowlisted file and changing user-file ownership may also require it. Failed authorization stops the operation.
 > The latter file operations use `sudo -A`; configure a sudo askpass helper for interactive authorization if passwordless access is unavailable.

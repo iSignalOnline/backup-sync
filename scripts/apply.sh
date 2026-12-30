@@ -10,7 +10,7 @@ load_env
 require_machine_config >/dev/null
 
 role="$(cfg_get role)"
-if [ "$role" = "source" ]; then
+if [ "$role" = "source" ] && [ "${1:-}" != "--ignore-role" ]; then
   log "role=source for this PC: apply skipped"
   exit 0
 fi

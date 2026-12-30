@@ -7,7 +7,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
-cp "$project/scripts/"{lib.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
+cp "$project/scripts/"{lib.sh,sync.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
 cp "$project/Makefile" "$tmp/project/"
 cp "$project/config/common.yaml" "$tmp/project/config/"
 cp "$project/config/machines/example.yaml" "$tmp/project/config/machines/"
@@ -142,6 +142,73 @@ output="$(make --no-print-directory -C "$tmp/project" backup-init)"
 [[ "$output" == *"Backup checkout already exists; updating it"* ]]
 [ "$(git -C "$backup" rev-parse HEAD)" = "$(git --git-dir="$tmp/private.git" rev-parse main)" ]
 [ -f "$backup/state/from-other-pc" ]
+
+# Replace machine-changing scripts with controlled fixtures while exercising real Git.
+cat > "$tmp/project/scripts/apply.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'apply %s\n' "$*" >> "$WORKFLOW_CALLS"
+EOF
+cat > "$tmp/project/scripts/export.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'export %s\n' "$*" >> "$WORKFLOW_CALLS"
+if [ "$DRY_RUN" != 1 ]; then printf 'current PC\n' > "$REPO_DIR/state/from-current-pc"; fi
+EOF
+chmod +x "$tmp/project/scripts/apply.sh" "$tmp/project/scripts/export.sh"
+workflow_calls="$tmp/workflow-calls"
+git -C "$tmp/seed" pull -q "$tmp/private.git" main
+printf 'restore from remote\n' > "$tmp/seed/state/restore-test"
+git -C "$tmp/seed" add state/restore-test
+git -C "$tmp/seed" commit -qm 'remote restore data'
+git -C "$tmp/seed" push -q "$tmp/private.git" main
+restore_head="$(git --git-dir="$tmp/private.git" rev-parse main)"
+: > "$workflow_calls"
+WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" restore
+[ "$(git -C "$backup" rev-parse HEAD)" = "$restore_head" ]
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$restore_head" ]
+[ -f "$backup/state/restore-test" ]
+[ "$(cat "$workflow_calls")" = 'apply --ignore-role' ]
+
+: > "$workflow_calls"
+WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup DRY_RUN=1
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$restore_head" ]
+[ ! -e "$backup/state/from-current-pc" ]
+[ "$(cat "$workflow_calls")" = 'export --ignore-role' ]
+
+: > "$workflow_calls"
+WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup
+[ "$(cat "$workflow_calls")" = 'export --ignore-role' ]
+git --git-dir="$tmp/private.git" cat-file -e main:state/from-current-pc
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" != "$restore_head" ]
+
+printf 'local change\n' > "$backup/state/pending"
+: > "$workflow_calls"
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted existing uncommitted data" >&2; exit 1
+fi
+[[ "$output" == *"backup data has uncommitted changes"* ]]
+[ ! -s "$workflow_calls" ] && [ -f "$backup/state/pending" ]
+rm -- "$backup/state/pending"
+git -C "$backup" add unrelated
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted staged changes" >&2; exit 1
+fi
+[[ "$output" == *"backup checkout has staged changes"* ]]
+git -C "$backup" restore --staged unrelated
+
+git -C "$backup" commit -q --allow-empty -m 'existing local commit'
+local_only_head="$(git -C "$backup" rev-parse HEAD)"
+remote_before="$(git --git-dir="$tmp/private.git" rev-parse main)"
+: > "$workflow_calls"
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted unpublished commits" >&2; exit 1
+fi
+[[ "$output" == *"backup checkout has unpublished commits"* ]]
+[ ! -s "$workflow_calls" ]
+[ "$(git -C "$backup" rev-parse HEAD)" = "$local_only_head" ]
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$remote_before" ]
+git -C "$backup" push -q "$tmp/private.git" main
 
 printf 'changed\n' > "$backup/state/packages.txt"
 missing_url='https://test:dummy-token@backup.invalid/missing.git'

@@ -14,6 +14,12 @@ SCRIPTS := ./scripts
 sync: ## Pull repo, apply this PC's state, export current state, commit + push (DRY_RUN=1, YES=1)
 	@$(SCRIPTS)/sync.sh
 
+backup: ## Pull, export this PC's state, commit and push without applying (DRY_RUN=1)
+	@$(SCRIPTS)/sync.sh backup
+
+restore: ## Pull and apply backup state without exporting or pushing (DRY_RUN=1, YES=1)
+	@$(SCRIPTS)/sync.sh restore
+
 export: ## Export this PC's package/config lists into the repo, no git push (DRY_RUN=1)
 	@$(SCRIPTS)/export.sh
 
@@ -60,5 +66,5 @@ test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run 
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
 
-.PHONY: sync export apply diff status backup-init backup-reset install-dep register-machine git-auth \
+.PHONY: sync backup restore export apply diff status backup-init backup-reset install-dep register-machine git-auth \
         install-systemd uninstall-systemd test help
