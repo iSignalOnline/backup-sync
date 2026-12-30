@@ -15,6 +15,12 @@ case "$cmd" in
   pull|push) ;;
   *) die "usage: git-sync.sh init|pull|push" ;;
 esac
+include_report=0
+if [ "$cmd" = "push" ] && [ "${2:-}" = "--include-report" ] && [ "$#" -eq 2 ]; then
+  include_report=1
+elif [ "$#" -ne 1 ]; then
+  die "usage: git-sync.sh init|pull|push [--include-report]"
+fi
 
 if [ "$setup" = "1" ]; then
   log "Backup setup: the project code stays in this checkout."
@@ -124,7 +130,9 @@ else
   fi
   git -C "$REPO_DIR" diff --cached --quiet \
     || die "backup checkout has staged changes; review and commit or unstage them before syncing"
-  for path in config/machines state dotfiles; do
+  paths=(config/machines state dotfiles)
+  if [ "$include_report" = 1 ]; then paths+=(state.yml); fi
+  for path in "${paths[@]}"; do
     status="$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- "$path")"
     if [ -n "$status" ]; then
       git -C "$REPO_DIR" add -A -- "$path"

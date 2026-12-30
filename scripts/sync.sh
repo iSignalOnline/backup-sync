@@ -41,7 +41,7 @@ log "$mode starting for $(cfg_get machine_name) ($(machine_hash)), role=$(cfg_ge
 if [ "$mode" = "backup" ]; then
   git -C "$REPO_DIR" diff --cached --quiet \
     || die "backup checkout has staged changes; review and commit or unstage them before backup"
-  changes="$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- config/machines state dotfiles)"
+  changes="$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- config/machines state dotfiles state.yml)"
   [ -z "$changes" ] || die "backup data has uncommitted changes; review and commit or remove them before backup"
 fi
 "$PROJECT_DIR/scripts/git-sync.sh" pull
@@ -62,7 +62,25 @@ case "$mode" in
     private_args=(backup --config "$PROJECT_DIR/config/private.yaml" --repo "$REPO_DIR" --project "$PROJECT_DIR")
     if is_dry_run; then private_args+=(--dry-run); fi
     python3 "$PROJECT_DIR/scripts/private-files.py" "${private_args[@]}"
-    "$PROJECT_DIR/scripts/git-sync.sh" push
+    if is_dry_run; then
+      log "DRY-RUN: would generate state.yml from the backup checkout before pushing"
+    else
+      [ ! -L "$REPO_DIR/state.yml" ] || die "refusing to overwrite state.yml symlink"
+      [ ! -e "$REPO_DIR/state.yml" ] || [ -f "$REPO_DIR/state.yml" ] \
+        || die "state.yml is not a regular file"
+      if git -C "$REPO_DIR" check-ignore -q -- state.yml; then
+        die "state.yml is ignored by Git; update the backup checkout ignore rules"
+      else
+        ignore_status=$?
+        [ "$ignore_status" -eq 1 ] || die "could not check Git ignore rules for state.yml"
+      fi
+      report_tmp="$(mktemp)"
+      trap 'rm -f -- "$report_tmp"' EXIT
+      "$PROJECT_DIR/scripts/backup-state.sh" > "$report_tmp"
+      mv -T -- "$report_tmp" "$REPO_DIR/state.yml"
+      trap - EXIT
+    fi
+    "$PROJECT_DIR/scripts/git-sync.sh" push --include-report
     ;;
   restore)
     if section_enabled dnf; then

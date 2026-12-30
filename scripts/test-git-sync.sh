@@ -7,7 +7,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
-cp "$project/scripts/"{lib.sh,sync.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py,private-files.py} "$tmp/project/scripts/"
+cp "$project/scripts/"{lib.sh,sync.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py,private-files.py,backup-state.sh,backup-state.py} "$tmp/project/scripts/"
 cp "$project/Makefile" "$tmp/project/"
 cp "$project/config/common.yaml" "$tmp/project/config/"
 cp "$project/config/private.yaml" "$tmp/project/config/"
@@ -169,7 +169,12 @@ cat > "$tmp/workflow-bin/sudo" <<'EOF'
 printf 'sudo %s\n' "$*" >> "$WORKFLOW_CALLS"
 exit "${UPDATE_TEST_EXIT:-0}"
 EOF
-chmod +x "$tmp/workflow-bin/dnf" "$tmp/workflow-bin/sudo"
+cat > "$tmp/workflow-bin/chezmoi" <<'EOF'
+#!/usr/bin/env bash
+printf 'dot_example\0'
+EOF
+chmod +x "$tmp/workflow-bin/dnf" "$tmp/workflow-bin/sudo" "$tmp/workflow-bin/chezmoi"
+export PATH="$tmp/workflow-bin:$PATH"
 git -C "$tmp/seed" pull -q "$tmp/private.git" main
 printf 'restore from remote\n' > "$tmp/seed/state/restore-test"
 git -C "$tmp/seed" add state/restore-test
@@ -224,6 +229,13 @@ output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
 [[ "$output" == *"DNF section disabled, skipping system updates before restore"* ]]
 [ "$(cat "$workflow_calls")" = 'apply --ignore-role' ]
 restore_head="$(git --git-dir="$tmp/private.git" rev-parse main)"
+: > "$workflow_calls"
+output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup-state)"
+[[ "$output" == *"registered_machines: 1"* && "$output" == *"chezmoi_targets: 1"* ]]
+[ ! -s "$workflow_calls" ]
+if [ -e "$backup/state.yml" ]; then
+  echo "backup-state preview wrote a report" >&2; exit 1
+fi
 
 : > "$workflow_calls"
 WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup DRY_RUN=1
@@ -235,6 +247,11 @@ WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" bac
 WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup
 [ "$(cat "$workflow_calls")" = 'export --ignore-role' ]
 git --git-dir="$tmp/private.git" cat-file -e main:state/from-current-pc
+git --git-dir="$tmp/private.git" cat-file -e main:state.yml
+git --git-dir="$tmp/private.git" show main:state.yml > "$tmp/report"
+grep -qx 'registered_machines: 1' "$tmp/report"
+grep -qx 'chezmoi_targets: 1' "$tmp/report"
+grep -qx 'private_files: 0' "$tmp/report"
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" != "$restore_head" ]
 
 mkdir -p "$tmp/workflow-home/Documents"
@@ -244,6 +261,12 @@ HOME="$tmp/workflow-home" WORKFLOW_CALLS="$workflow_calls" \
   make --no-print-directory -C "$tmp/project" backup
 private_file="$backup/.git/rocky-sync-private/Documents/note.txt"
 [ -f "$private_file" ]
+git --git-dir="$tmp/private.git" show main:state.yml > "$tmp/report"
+grep -qx 'private_files: 1' "$tmp/report"
+grep -qx 'private_size_bytes: 16' "$tmp/report"
+if grep -q 'Documents/note.txt' "$tmp/report"; then
+  echo "private filename leaked into report" >&2; exit 1
+fi
 if git --git-dir="$tmp/private.git" cat-file -e main:Documents/note.txt 2>/dev/null; then
   echo "private file was committed" >&2; exit 1
 fi
@@ -252,6 +275,29 @@ HOME="$tmp/workflow-home" PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workfl
   make --no-print-directory -C "$tmp/project" restore </dev/null
 [ "$(cat "$tmp/workflow-home/Documents/note.txt")" = 'private example' ]
 printf 'files: []\n' > "$tmp/project/config/private.yaml"
+
+cp "$backup/state.yml" "$tmp/previous-report"
+remote_before="$(git --git-dir="$tmp/private.git" rev-parse main)"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/workflow-bin/chezmoi"
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted a failed report" >&2; exit 1
+fi
+[[ "$output" == *"backup state:"* ]]
+cmp -s "$backup/state.yml" "$tmp/previous-report"
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$remote_before" ]
+cat > "$tmp/workflow-bin/chezmoi" <<'EOF'
+#!/usr/bin/env bash
+printf 'dot_example\0'
+EOF
+
+printf 'manual edit\n' > "$backup/state.yml"
+: > "$workflow_calls"
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted a manually changed state report" >&2; exit 1
+fi
+[[ "$output" == *"backup data has uncommitted changes"* ]]
+[ ! -s "$workflow_calls" ]
+git -C "$backup" restore -- state.yml
 
 printf 'local change\n' > "$backup/state/pending"
 : > "$workflow_calls"

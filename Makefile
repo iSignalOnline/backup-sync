@@ -17,6 +17,9 @@ sync: ## Pull repo, apply this PC's state, export current state, commit + push (
 backup: ## Pull, export this PC's state, commit and push without applying (DRY_RUN=1)
 	@$(SCRIPTS)/sync.sh backup
 
+backup-state: ## Show aggregate backup checkout statistics without changing files
+	@$(SCRIPTS)/backup-state.sh
+
 restore: ## Pull, update DNF packages, and apply backup state (DRY_RUN=1, YES=1)
 	@$(SCRIPTS)/sync.sh restore
 
@@ -73,5 +76,5 @@ zip: ## Zip everything in the working directory into ZIP_NAME (default: <folder>
 help: ## Show this help (also the default: plain `make` changes nothing)
 	@$(SCRIPTS)/help.sh
 
-.PHONY: sync backup restore export apply diff status backup-init backup-reset install-dep register-machine git-auth \
+.PHONY: sync backup backup-state restore export apply diff status backup-init backup-reset install-dep register-machine git-auth \
         install-systemd uninstall-systemd test zip help

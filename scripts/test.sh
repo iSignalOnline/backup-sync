@@ -628,6 +628,13 @@ else
   fail=1
 fi
 
+log "backup state statistics"
+if python3 "$PROJECT_DIR/scripts/test-backup-state.py"; then
+  note "ok  backup state statistics"
+else
+  fail=1
+fi
+
 log "backup Git integration"
 if bash "$PROJECT_DIR/scripts/test-git-sync.sh"; then
   note "ok  backup Git integration"

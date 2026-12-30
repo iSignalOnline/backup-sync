@@ -166,6 +166,7 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | `make help` | Display grouped help, machine-id hash, config path, and `.env` status *(default)*. |
 | `make sync` | Full workflow: pull → apply → export → commit → push. |
 | `make backup` | Pull → export this machine → commit → push; never applies remote state. |
+| `make backup-state` | Show aggregate backup checkout statistics without changing files. |
 | `make restore` | Pull → update installed DNF packages → apply backup state; never exports or pushes. |
 | `make export` | Export current machine state into the backup repo without pushing. |
 | `make apply` | Apply repository state locally (runs Ansible `--check --diff` first). |
@@ -196,13 +197,29 @@ It requires sudo authorization; non-interactive runs cannot prompt for it.
 the update without running it.
 
 Before `make backup`, commit or otherwise resolve existing changes under
-`state/`, `dotfiles/`, and `config/machines/`, including a newly registered
+`state/`, `dotfiles/`, `config/machines/`, and `state.yml`, including a newly registered
 machine config; it also refuses any staged changes. This prevents unrelated
 existing changes from being included in the backup. After pulling, backup also
 refuses unpublished commits; review and push those separately before retrying.
 It does not reset or delete changes. Both workflows use the same lock as
 `make sync`. In dry-run mode the pull is only previewed, so restore previews the
 current local checkout and backup cannot check for unpublished commits.
+
+Every `make backup` writes and pushes `state.yml` at the backup checkout root.
+It contains a UTC timestamp, registered machine count, chezmoi-managed target
+count, file/directory/symlink counts, and regular-file sizes in bytes, MB and
+GB (decimal units). It also includes separate aggregate counts and sizes for
+the private USB-transfer folder; **these totals are visible in the Git remote**,
+though private names and contents are not included. `make backup-state` displays
+a fresh report without writing or pushing it.
+
+The figures are a local snapshot taken before the backup commit and push. They
+cover the whole checkout, including Git metadata and the private folder, but
+exclude `state.yml` itself. Directory counts exclude the respective root;
+symlinks are counted but not followed or included in byte totals. Git's own
+files can change after the snapshot, so these are not remote repository size
+figures. The chezmoi count is `null` when the tool is unavailable. Backup
+refuses an existing uncommitted `state.yml`, rather than overwriting it.
 
 > **Privilege Escalation:** Interactive runs prompt for `sudo` during Ansible check mode and again before applying. A failed check aborts execution. Non-interactive/scheduled runs require passwordless `sudo` authorization. `firewalld` exports require `sudo`; reading a protected allowlisted file and changing user-file ownership may also require it. Failed authorization stops the operation.
 > The latter file operations use `sudo -A`; configure a sudo askpass helper for interactive authorization if passwordless access is unavailable.
