@@ -73,3 +73,5 @@ etc_allowlist: []
 
 dotfile_excludes:
   - .cache
+
+# Configure the shared chezmoi file list in the project's config/dotfiles.yaml.

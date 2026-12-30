@@ -24,6 +24,9 @@ chezmoi apply     # apply it (make apply does this for you)
 
 Rules:
 
+- Add individual non-secret files to the project-wide `config/dotfiles.yaml`
+  to track them automatically on export. Removing a list entry does not untrack
+  it; missing files are skipped with a warning.
 - If `REPO_DIR` is set in `.env`, substitute its path for `.backup-repo`.
 - **Never add caches**: no `~/.cache`, no browser profiles, no
   `~/.config/Code/CachedData` style folders. Add config files deliberately,
@@ -31,9 +34,8 @@ Rules:
 - **Secrets only encrypted**: use chezmoi's age or GPG encryption for
   anything secret. Never commit plain-text SSH/GPG private keys.
   Each PC should have its own SSH key anyway.
-- `make sync` runs `chezmoi re-add` (refresh already-managed files from
-  this PC) on export and `chezmoi apply` on apply. Adding *new* files
-  stays a deliberate manual step.
+- Export adds configured files and runs `chezmoi re-add` to refresh managed files.
+  `make sync` and `make restore` apply managed files with chezmoi.
 - Exports record managed file and directory modes separately from Git.
   Apply assigns them to `BACKUP_OWNER` (or the current service user) and
   that user's primary group. The service user still needs access to them.

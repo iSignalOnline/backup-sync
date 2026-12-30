@@ -59,10 +59,34 @@ case "$mode" in
     ;;
   backup)
     "$PROJECT_DIR/scripts/export.sh" --ignore-role
+    private_args=(backup --config "$PROJECT_DIR/config/private.yaml" --repo "$REPO_DIR" --project "$PROJECT_DIR")
+    if is_dry_run; then private_args+=(--dry-run); fi
+    python3 "$PROJECT_DIR/scripts/private-files.py" "${private_args[@]}"
     "$PROJECT_DIR/scripts/git-sync.sh" push
     ;;
   restore)
+    if section_enabled dnf; then
+      if have dnf; then
+        if is_dry_run; then
+          printf 'DRY-RUN: sudo -A dnf upgrade --refresh -y\n'
+        elif confirm "Update installed DNF packages before restoring?"; then
+          sudo_args=(-A)
+          if [ ! -t 0 ]; then sudo_args+=(-n); fi
+          sudo "${sudo_args[@]}" dnf upgrade --refresh -y \
+            || die "DNF update failed; backup was not restored"
+        else
+          die "DNF update declined; backup was not restored"
+        fi
+      else
+        warn "dnf not found, skipping system updates before restore"
+      fi
+    else
+      log "DNF section disabled, skipping system updates before restore"
+    fi
     "$PROJECT_DIR/scripts/apply.sh" --ignore-role
+    private_args=(restore --config "$PROJECT_DIR/config/private.yaml" --repo "$REPO_DIR" --project "$PROJECT_DIR")
+    if is_dry_run; then private_args+=(--dry-run); fi
+    python3 "$PROJECT_DIR/scripts/private-files.py" "${private_args[@]}"
     ;;
 esac
 

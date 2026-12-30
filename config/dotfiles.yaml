@@ -1,0 +1,20 @@
+# Global list of individual, non-secret files to add to chezmoi on export.
+# Paths are relative to the home directory, or start with ~/.
+# Example:
+# files:
+#   - ~/.config/mimeapps.list
+files:
+  - ~/.bashrc
+  - ~/.bash_profile
+  - ~/.inputrc
+  - ~/.config/readline
+  - ~/.gitconfig
+  - ~/.config/git/config
+  - ~/.ssh/config
+  - ~/.vimrc
+  - ~/.config/nvim
+  - ~/.tmux.conf
+  - ~/.config/tmux
+  - ~/.config/alacritty
+  - ~/.config/kitty
+  - ~/.local/bin

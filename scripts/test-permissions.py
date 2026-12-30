@@ -165,6 +165,7 @@ class PermissionsTests(unittest.TestCase):
         for name in ("permissions.py", "config.py", "lib.sh", "apply.sh", "export-gnome.sh", "export-flatpak.sh"):
             shutil.copy2(project_scripts / name, project / "scripts" / name)
         shutil.copy2(project_scripts.parent / "config" / "common.yaml", project / "config" / "common.yaml")
+        (project / "config" / "dotfiles.yaml").write_text("files: []\n")
         (project / ".env").write_text(f"BACKUP_OWNER={self.owner.pw_name}\n")
         subprocess.run(["git", "init", "-q", str(backup)], check=True)
         identity = subprocess.check_output([

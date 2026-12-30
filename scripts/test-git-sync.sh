@@ -7,9 +7,10 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 mkdir -p "$tmp/project/scripts" "$tmp/project/config/machines" "$tmp/seed"
-cp "$project/scripts/"{lib.sh,sync.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py} "$tmp/project/scripts/"
+cp "$project/scripts/"{lib.sh,sync.sh,git-sync.sh,git-credential-backup-token.sh,register-machine.sh,config.py,private-files.py} "$tmp/project/scripts/"
 cp "$project/Makefile" "$tmp/project/"
 cp "$project/config/common.yaml" "$tmp/project/config/"
+cp "$project/config/private.yaml" "$tmp/project/config/"
 cp "$project/config/machines/example.yaml" "$tmp/project/config/machines/"
 
 git init -q -b main "$tmp/seed"
@@ -157,6 +158,18 @@ if [ "$DRY_RUN" != 1 ]; then printf 'current PC\n' > "$REPO_DIR/state/from-curre
 EOF
 chmod +x "$tmp/project/scripts/apply.sh" "$tmp/project/scripts/export.sh"
 workflow_calls="$tmp/workflow-calls"
+mkdir -p "$tmp/workflow-bin"
+cat > "$tmp/workflow-bin/dnf" <<'EOF'
+#!/usr/bin/env bash
+echo "unexpected direct dnf invocation" >&2
+exit 1
+EOF
+cat > "$tmp/workflow-bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf 'sudo %s\n' "$*" >> "$WORKFLOW_CALLS"
+exit "${UPDATE_TEST_EXIT:-0}"
+EOF
+chmod +x "$tmp/workflow-bin/dnf" "$tmp/workflow-bin/sudo"
 git -C "$tmp/seed" pull -q "$tmp/private.git" main
 printf 'restore from remote\n' > "$tmp/seed/state/restore-test"
 git -C "$tmp/seed" add state/restore-test
@@ -164,11 +177,53 @@ git -C "$tmp/seed" commit -qm 'remote restore data'
 git -C "$tmp/seed" push -q "$tmp/private.git" main
 restore_head="$(git --git-dir="$tmp/private.git" rev-parse main)"
 : > "$workflow_calls"
-WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" restore
+PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+  make --no-print-directory -C "$tmp/project" restore </dev/null
 [ "$(git -C "$backup" rev-parse HEAD)" = "$restore_head" ]
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$restore_head" ]
 [ -f "$backup/state/restore-test" ]
+[ "$(cat "$workflow_calls")" = $'sudo -A -n dnf upgrade --refresh -y\napply --ignore-role' ]
+
+: > "$workflow_calls"
+output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+  make --no-print-directory -C "$tmp/project" restore DRY_RUN=1 </dev/null)"
+[[ "$output" == *"DRY-RUN: sudo -A dnf upgrade --refresh -y"* ]]
 [ "$(cat "$workflow_calls")" = 'apply --ignore-role' ]
+
+: > "$workflow_calls"
+if output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPDATE_TEST_EXIT=1 \
+    make --no-print-directory -C "$tmp/project" restore </dev/null 2>&1)"; then
+  echo "restore continued after a failed DNF update" >&2; exit 1
+fi
+[[ "$output" == *"DNF update failed; backup was not restored"* ]]
+[ "$(cat "$workflow_calls")" = 'sudo -A -n dnf upgrade --refresh -y' ]
+
+if command -v script >/dev/null 2>&1; then
+  : > "$workflow_calls"
+  printf -v restore_command 'make --no-print-directory -C %q restore' "$tmp/project"
+  if printf 'n\n' | PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+      script -q -e -c "$restore_command" /dev/null > "$tmp/restore-output" 2>&1; then
+    echo "restore continued after a declined DNF update" >&2; exit 1
+  fi
+  grep -q 'DNF update declined; backup was not restored' "$tmp/restore-output"
+  [ ! -s "$workflow_calls" ]
+  : > "$workflow_calls"
+  printf 'y\n' | PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+    script -q -e -c "$restore_command" /dev/null > "$tmp/restore-output" 2>&1
+  [ "$(cat "$workflow_calls")" = $'sudo -A dnf upgrade --refresh -y\napply --ignore-role' ]
+fi
+
+machine_file="$(find "$backup/config/machines" -maxdepth 1 -name '*.yaml' -print -quit)"
+sed -i 's/^  dnf: true$/  dnf: false/' "$machine_file"
+git -C "$backup" add "$machine_file"
+git -C "$backup" commit -qm 'disable DNF for restore test'
+git -C "$backup" push -q "$tmp/private.git" main
+: > "$workflow_calls"
+output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+  make --no-print-directory -C "$tmp/project" restore </dev/null)"
+[[ "$output" == *"DNF section disabled, skipping system updates before restore"* ]]
+[ "$(cat "$workflow_calls")" = 'apply --ignore-role' ]
+restore_head="$(git --git-dir="$tmp/private.git" rev-parse main)"
 
 : > "$workflow_calls"
 WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup DRY_RUN=1
@@ -181,6 +236,22 @@ WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" bac
 [ "$(cat "$workflow_calls")" = 'export --ignore-role' ]
 git --git-dir="$tmp/private.git" cat-file -e main:state/from-current-pc
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" != "$restore_head" ]
+
+mkdir -p "$tmp/workflow-home/Documents"
+printf 'private example\n' > "$tmp/workflow-home/Documents/note.txt"
+printf 'files:\n  - ~/Documents/note.txt\n' > "$tmp/project/config/private.yaml"
+HOME="$tmp/workflow-home" WORKFLOW_CALLS="$workflow_calls" \
+  make --no-print-directory -C "$tmp/project" backup
+private_file="$backup/.git/rocky-sync-private/Documents/note.txt"
+[ -f "$private_file" ]
+if git --git-dir="$tmp/private.git" cat-file -e main:Documents/note.txt 2>/dev/null; then
+  echo "private file was committed" >&2; exit 1
+fi
+rm -- "$tmp/workflow-home/Documents/note.txt"
+HOME="$tmp/workflow-home" PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+  make --no-print-directory -C "$tmp/project" restore </dev/null
+[ "$(cat "$tmp/workflow-home/Documents/note.txt")" = 'private example' ]
+printf 'files: []\n' > "$tmp/project/config/private.yaml"
 
 printf 'local change\n' > "$backup/state/pending"
 : > "$workflow_calls"

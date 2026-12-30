@@ -256,6 +256,7 @@ mkdir -p "$apply_test/project/scripts" "$apply_test/project/config" \
   "$apply_test/backup/config/machines" "$apply_test/bin"
 cp "$PROJECT_DIR/scripts/"{apply.sh,lib.sh,config.py,permissions.py} "$apply_test/project/scripts/"
 cp "$PROJECT_DIR/config/common.yaml" "$apply_test/project/config/"
+printf 'files: []\n' > "$apply_test/project/config/dotfiles.yaml"
 git init -q "$apply_test/backup"
 cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
 role: both
@@ -404,6 +405,86 @@ for script_name in apply.sh export-gnome.sh; do
   fi
 done
 
+log "global chezmoi file list"
+if have chezmoi; then
+  rm -- "$apply_test/bin/chezmoi" "$apply_test/backup/dotfiles"
+  mkdir -p "$apply_test/home/.config"
+  printf 'local setting\n' > "$apply_test/home/.config/mimeapps.list"
+  cat > "$apply_test/project/config/dotfiles.yaml" <<'EOF'
+files:
+  - ~/.config/mimeapps.list
+  - ~/.config/missing.list
+EOF
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+      XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=1 \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1 &&
+      [ ! -e "$apply_test/backup/dotfiles" ] &&
+      grep -q 'DRY-RUN: chezmoi .* add ' "$apply_test/output" &&
+      grep -q 'configured dotfile does not exist' "$apply_test/output"; then
+    note "ok  configured files are previewed without creating the source"
+  else
+    note "FAIL global dotfile dry-run"; fail=1
+  fi
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+      XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=0 \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1 &&
+      [ -f "$apply_test/backup/dotfiles/dot_config/mimeapps.list" ] &&
+      [ -f "$apply_test/backup/state/dotfiles-permissions.json" ] &&
+      grep -q 'configured dotfile does not exist' "$apply_test/output"; then
+    note "ok  configured file is added and missing file is skipped"
+  else
+    note "FAIL global dotfile export"; fail=1
+  fi
+  printf 'files: []\n' > "$apply_test/project/config/dotfiles.yaml"
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+      XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=0 \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1 &&
+      [ -f "$apply_test/backup/dotfiles/dot_config/mimeapps.list" ]; then
+    note "ok  removing a list entry leaves the file tracked"
+  else
+    note "FAIL additive dotfile list"; fail=1
+  fi
+  printf '.config/mimeapps.list\n' > "$apply_test/backup/dotfiles/.chezmoiignore"
+  printf 'files:\n  - ~/.config/mimeapps.list\n' > "$apply_test/project/config/dotfiles.yaml"
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+      XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=0 \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1; then
+    note "FAIL ignored configured dotfile accepted"; fail=1
+  elif grep -q 'configured dotfile was not added to chezmoi' "$apply_test/output"; then
+    note "ok  ignored configured dotfile reports an error"
+  else
+    note "FAIL ignored configured dotfile error"; fail=1
+  fi
+  rm -- "$apply_test/backup/dotfiles/.chezmoiignore"
+  for unsafe in '~/.config' '~/.ssh/id_rsa' '../outside'; do
+    printf 'files:\n  - %s\n' "$unsafe" > "$apply_test/project/config/dotfiles.yaml"
+    if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+        XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+        XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=0 \
+        "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1; then
+      note "FAIL unsafe configured dotfile accepted: $unsafe"; fail=1
+    else
+      note "ok  unsafe configured dotfile rejected: $unsafe"
+    fi
+  done
+  ln -s "$apply_test/home/.config/mimeapps.list" "$apply_test/home/.config/link"
+  printf 'files:\n  - ~/.config/link\n' > "$apply_test/project/config/dotfiles.yaml"
+  if PATH="$apply_test/bin:$PATH" HOME="$apply_test/home" REPO_DIR="$apply_test/backup" \
+      XDG_CONFIG_HOME="$apply_test/home/.config" XDG_CACHE_HOME="$apply_test/home/.cache" \
+      XDG_STATE_HOME="$apply_test/home/.local/state" DRY_RUN=0 \
+      "$apply_test/project/scripts/export-gnome.sh" </dev/null >"$apply_test/output" 2>&1; then
+    note "FAIL symlink configured dotfile accepted"; fail=1
+  else
+    note "ok  symlink configured dotfile rejected"
+  fi
+else
+  note "chezmoi not installed, skipping global dotfile integration checks"
+fi
+
 log "explicit backup and restore role overrides"
 cat > "$apply_test/backup/config/machines/$(machine_hash).yaml" <<'EOF'
 role: source
@@ -536,6 +617,13 @@ fi
 log "browser backup"
 if python3 "$PROJECT_DIR/scripts/test-browsers.py"; then
   note "ok  browser backup"
+else
+  fail=1
+fi
+
+log "private file transfer"
+if python3 "$PROJECT_DIR/scripts/test-private-files.py"; then
+  note "ok  private file transfer"
 else
   fail=1
 fi

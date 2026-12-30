@@ -17,7 +17,7 @@ sync: ## Pull repo, apply this PC's state, export current state, commit + push (
 backup: ## Pull, export this PC's state, commit and push without applying (DRY_RUN=1)
 	@$(SCRIPTS)/sync.sh backup
 
-restore: ## Pull and apply backup state without exporting or pushing (DRY_RUN=1, YES=1)
+restore: ## Pull, update DNF packages, and apply backup state (DRY_RUN=1, YES=1)
 	@$(SCRIPTS)/sync.sh restore
 
 export: ## Export this PC's package/config lists into the repo, no git push (DRY_RUN=1)

@@ -1,0 +1,6 @@
+# Individual non-secret home files for manual USB transfer.
+# Paths are relative to HOME or start with ~/.
+# Example:
+# files:
+#   - ~/Documents/example.txt
+files: []

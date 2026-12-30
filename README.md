@@ -166,7 +166,7 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | `make help` | Display grouped help, machine-id hash, config path, and `.env` status *(default)*. |
 | `make sync` | Full workflow: pull → apply → export → commit → push. |
 | `make backup` | Pull → export this machine → commit → push; never applies remote state. |
-| `make restore` | Pull → apply backup state; never exports or pushes. |
+| `make restore` | Pull → update installed DNF packages → apply backup state; never exports or pushes. |
 | `make export` | Export current machine state into the backup repo without pushing. |
 | `make apply` | Apply repository state locally (runs Ansible `--check --diff` first). |
 | `make diff` | Run Ansible in check mode and display diffs without making changes. |
@@ -186,6 +186,14 @@ backup can replace shared state with this machine's exported values, including
 browser settings that have not been restored locally. Dotfiles must already be
 added to chezmoi. Restore applies the shared state using the existing additive
 restore rules.
+
+Before applying state, `make restore` updates installed packages from the
+machine's enabled DNF repositories (`dnf upgrade --refresh -y`). It asks for
+confirmation interactively, and stops if the update fails or is declined.
+The update is skipped when `sync.dnf` is disabled or DNF is unavailable.
+It requires sudo authorization; non-interactive runs cannot prompt for it.
+`make apply` and `make sync` do not perform this update. `DRY_RUN=1` previews
+the update without running it.
 
 Before `make backup`, commit or otherwise resolve existing changes under
 `state/`, `dotfiles/`, and `config/machines/`, including a newly registered
@@ -285,6 +293,8 @@ Each machine is uniquely identified by the **first 12 characters of the SHA-256 
 * `dnf` — `extra_packages`, `exclude_packages`, `restore_exclude_packages`, `absent_packages`.
 * `flatpak` — `installation` (`user` | `system`), `extra_apps`, `exclude_apps`, `sync_app_data`.
 * `etc_allowlist` & `dotfile_excludes` — Fine-grained inclusion/exclusion lists.
+* `config/dotfiles.yaml` — Project-wide list of individual home files to add to chezmoi during export.
+* `config/private.yaml` — Project-wide list of individual non-secret files for manual USB transfer.
 
 **Supported YAML Subset:** Parsed by `scripts/config.py` using the Python 3 standard library (no PyYAML required). Supports 2-space indented nested maps, booleans, numbers, plain/quoted strings, inline lists (`[a, b]`), block lists (`- item`), and `#` comments. Anchors, multiline strings, and tabs are not supported.
 
@@ -369,9 +379,64 @@ Synchronization is **additive by default**. Removing a package from Machine A wi
 
 ---
 
+## Private files for USB transfer
+
+List individual non-secret files in the project's `config/private.yaml`:
+
+```yaml
+files:
+  - ~/Documents/example.txt
+```
+
+`make backup` copies them to `.backup-repo/.git/rocky-sync-private/`, preserving
+their paths relative to your home directory. This Git-internal folder is not
+tracked or pushed. If `REPO_DIR` is customized, use its `.git/rocky-sync-private/`
+instead. Git worktrees and checkout layouts where `.git` is not a directory
+are not supported for private files.
+
+Copy **only** the `rocky-sync-private` folder to a secure USB device and place
+it in the other machine's backup checkout `.git/` directory. Do not copy the
+whole `.git` directory: it contains Git configuration and credentials. Ensure
+the copied folder is accessible only to your user (`chmod 700` on the folder).
+The files are unencrypted; protect the USB device accordingly.
+
+With the same list on the destination, `make restore` restores listed files
+after the normal restore. Missing private folders or files are skipped with a
+warning, and existing local files are never overwritten. Backup also skips
+missing local files; any older private copy remains. Removing an entry from the
+list does not delete its existing private copy. Files are stored and restored
+with mode `0600`; directories created by this feature use `0700`. `make sync`,
+`make export`, and `make apply` do not transfer these private files.
+
+List only non-secret regular files inside your home directory; symbolic links,
+directories, common sensitive paths, and cache paths are rejected. Never list
+passwords, cookies, browsing history, keys, or caches. Filename checks cannot
+guarantee that a file's contents are safe.
+
 ## Managing Dotfiles with chezmoi
 
 `chezmoi` tracks only files you explicitly add, storing their source state in `.backup-repo/dotfiles/`.
+To add the same selected files automatically on every machine, edit the project's
+`config/dotfiles.yaml`:
+
+```yaml
+files:
+  - ~/.config/mimeapps.list
+  - ~/.bashrc
+```
+
+Paths may be home-relative or absolute paths inside the home directory. Only
+individual regular files are supported; directories and paths through symlinks
+are rejected. Missing files produce a warning and are skipped. The list is
+additive: removing an entry does not remove it from chezmoi. Existing managed
+files are not re-added as new entries. If needed, export creates the chezmoi
+source when adding the first file. `sync.dotfiles: false` disables this behavior.
+Share the project configuration between machines to use the same list.
+
+List only non-secret files. Common secret, browser-profile, and cache paths are
+rejected, and chezmoi scans newly added files for secrets; these checks cannot
+guarantee that a file contains no sensitive information. Never list passwords,
+cookies, history, keys, or caches.
 
 ```sh
 # Initialize once per machine from the project root
@@ -387,7 +452,7 @@ git -C .backup-repo status --short
 
 ```
 
-* **Updating:** `make sync` automatically runs `chezmoi re-add` during export. You can also update single files manually with `chezmoi re-add ~/.bashrc` and inspect changes via `git -C .backup-repo diff -- dotfiles/`.
+* **Updating:** `make backup`, `make export`, and `make sync` add files from the global list and run `chezmoi re-add` during export. You can also update single files manually with `chezmoi re-add ~/.bashrc` and inspect changes via `git -C .backup-repo diff -- dotfiles/`.
 * **Applying:** Use `chezmoi diff` and `chezmoi apply` for dotfiles alone, or run `make apply` to preview and apply them alongside system settings.
 * **Empty backup:** If the dotfiles source directory does not exist, apply and export skip chezmoi. Initialize it and add files as shown above to start syncing dotfiles.
 * **Disabling:** Set `sync.dotfiles: false` in a machine's YAML config to skip chezmoi during `make apply` and `make sync` without deleting already-managed files.
