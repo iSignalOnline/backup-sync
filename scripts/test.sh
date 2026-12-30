@@ -636,59 +636,117 @@ else
 fi
 
 log "make zip cleanup"
-if have zip; then
-  zip_test="$identity_tmp/zip-test"
-  zip_dir="$zip_test/sample-dir"
-  mkdir -p "$zip_dir/sub"
-  cp "$PROJECT_DIR/Makefile" "$zip_dir/"
-  printf 'a\n' > "$zip_dir/a.txt"
-  printf 'b\n' > "$zip_dir/sub/b.txt"
-  printf 'keep\n' > "$zip_dir/keep.zip"
-  printf 'old1\n' > "$zip_dir/sample-dir-20260101-010101.zip"
-  printf 'old2\n' > "$zip_dir/sample-dir-20260102-020202.zip"
+zip_test="$identity_tmp/zip-test"
+zip_dir="$zip_test/sample-dir"
+mkdir -p "$zip_dir/sub"
+cp "$PROJECT_DIR/Makefile" "$zip_dir/"
+printf 'a\n' > "$zip_dir/a.txt"
+printf 'b\n' > "$zip_dir/sub/b.txt"
+printf 'keep\n' > "$zip_dir/keep.zip"
+printf 'keep7\n' > "$zip_dir/keep.7z"
+printf 'old1\n' > "$zip_dir/sample-dir-20260101-010101.zip"
+printf 'old2\n' > "$zip_dir/sample-dir-20260102-020202.7z"
+if make --no-print-directory -C "$zip_dir" zip ZIP_FORMAT=tar > "$zip_test/output" 2>&1; then
+  note "FAIL make zip accepted unsupported ZIP_FORMAT"; fail=1
+elif grep -q 'unsupported ZIP_FORMAT' "$zip_test/output"; then
+  note "ok  make zip rejects unsupported ZIP_FORMAT"
+else
+  note "FAIL make zip unsupported ZIP_FORMAT error"; fail=1
+fi
+sevenz_bin=""
+for cmd in 7z 7zz 7za; do
+  if have "$cmd"; then sevenz_bin="$cmd"; break; fi
+done
+first_7z=""
+if [ -n "$sevenz_bin" ]; then
   if make --no-print-directory -C "$zip_dir" zip > "$zip_test/output" 2>&1; then
+    first_7z="$(find "$zip_dir" -maxdepth 1 -type f -name 'sample-dir-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].7z' -print)"
+    first_7z_count="$(printf '%s\n' "$first_7z" | sed '/^$/d' | wc -l)"
+    if [ ! -e "$zip_dir/sample-dir-20260101-010101.zip" ] &&
+        [ ! -e "$zip_dir/sample-dir-20260102-020202.7z" ] &&
+        [ -f "$zip_dir/keep.zip" ] &&
+        [ -f "$zip_dir/keep.7z" ] &&
+        [ "$first_7z_count" = 1 ] &&
+        grep -Eq '^Created sample-dir-[0-9]{8}-[0-9]{6}\.7z \([0-9]+\.[0-9]{2} KB\)$' "$zip_test/output" &&
+        "$sevenz_bin" l -slt -- "$first_7z" | python3 -c '
+import sys
+text = sys.stdin.read()
+assert "\n----------\n" in text, text
+header, body = text.split("\n----------\n", 1)
+assert "Type = 7z" in header, header
+names = {line[7:].strip() for line in body.splitlines() if line.startswith("Path = ")}
+assert "a.txt" in names, names
+assert "sub/b.txt" in names, names
+assert not any(n.startswith("sample-dir-") and n.endswith((".7z", ".zip")) for n in names), names
+'
+    then
+      note "ok  make zip defaults to 7z, removes old archives, excludes them, and prints KB size"
+    else
+      note "FAIL make zip default 7z cleanup or archive contents"; fail=1
+    fi
+  else
+    note "FAIL make zip default 7z execution"; fail=1
+  fi
+  mkdir -p "$zip_test/tiny-dir"
+  printf 'x\n' > "$zip_test/tiny-dir/tiny.txt"
+  if make --no-print-directory -f "$PROJECT_DIR/Makefile" -C "$zip_test/tiny-dir" zip > "$zip_test/output" 2>&1 &&
+      grep -Eq '^Created tiny-dir-[0-9]{8}-[0-9]{6}\.7z \([0-9]+ B\)$' "$zip_test/output"; then
+    note "ok  make zip formats byte size for tiny 7z archive"
+  else
+    note "FAIL make zip byte size formatting"; fail=1
+  fi
+else
+  note "7z not installed, skipping make zip 7z checks"
+fi
+if have zip; then
+  prior_7z="$first_7z"
+  if [ -z "$prior_7z" ] || [ ! -e "$prior_7z" ]; then
+    prior_7z="$zip_dir/sample-dir-20260103-030303.7z"
+    printf 'old7\n' > "$prior_7z"
+  fi
+  python3 -c 'import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(os.urandom(1150000))' "$zip_dir/payload.bin"
+  if make --no-print-directory -C "$zip_dir" zip ZIP_FORMAT=zip > "$zip_test/output" 2>&1; then
     first_zip="$(find "$zip_dir" -maxdepth 1 -type f -name 'sample-dir-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].zip' -print)"
     first_zip_count="$(printf '%s\n' "$first_zip" | sed '/^$/d' | wc -l)"
-    if [ ! -e "$zip_dir/sample-dir-20260101-010101.zip" ] &&
-        [ ! -e "$zip_dir/sample-dir-20260102-020202.zip" ] &&
+    if [ ! -e "$prior_7z" ] &&
         [ -f "$zip_dir/keep.zip" ] &&
+        [ -f "$zip_dir/keep.7z" ] &&
         [ "$first_zip_count" = 1 ] &&
-        grep -Eq '^Created sample-dir-[0-9]{8}-[0-9]{6}\.zip \([0-9]+ B\)$' "$zip_test/output" &&
+        grep -Eq '^Created sample-dir-[0-9]{8}-[0-9]{6}\.zip \([0-9]+\.[0-9]{2} MB\)$' "$zip_test/output" &&
         python3 - "$first_zip" <<'EOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:
     names = set(zf.namelist())
 assert "a.txt" in names, names
 assert "sub/b.txt" in names, names
-assert not any(n.startswith("sample-dir-") and n.endswith(".zip") for n in names), names
+assert not any(n.startswith("sample-dir-") and n.endswith((".zip", ".7z")) for n in names), names
 EOF
     then
-      note "ok  make zip removes old archives, excludes them, and prints size"
-      python3 -c 'import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(os.urandom(2048))' "$zip_dir/payload.bin"
-      if make --no-print-directory -C "$zip_dir" zip ZIP_NAME=sample-dir-20991231-235959.zip > "$zip_test/output" 2>&1 &&
+      note "ok  make zip ZIP_FORMAT=zip removes old archives, excludes them, and prints MB size"
+      if make --no-print-directory -C "$zip_dir" zip ZIP_FORMAT=zip ZIP_NAME=sample-dir-20991231-235959.zip > "$zip_test/output" 2>&1 &&
           [ ! -e "$first_zip" ] &&
           [ -f "$zip_dir/sample-dir-20991231-235959.zip" ] &&
           [ -f "$zip_dir/keep.zip" ] &&
-          grep -Eq '^Created sample-dir-20991231-235959\.zip \([0-9]+\.[0-9]{2} KB\)$' "$zip_test/output" &&
+          [ -f "$zip_dir/keep.7z" ] &&
           python3 - "$zip_dir/sample-dir-20991231-235959.zip" <<'EOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:
     names = set(zf.namelist())
-assert not any(n.startswith("sample-dir-") and n.endswith(".zip") for n in names), names
+assert not any(n.startswith("sample-dir-") and n.endswith((".zip", ".7z")) for n in names), names
 EOF
       then
-        note "ok  make zip with explicit ZIP_NAME replaces prior generated archive"
+        note "ok  make zip ZIP_FORMAT=zip with explicit ZIP_NAME replaces prior generated archive"
       else
-        note "FAIL make zip explicit ZIP_NAME"; fail=1
+        note "FAIL make zip ZIP_FORMAT=zip explicit ZIP_NAME"; fail=1
       fi
     else
-      note "FAIL make zip cleanup or archive contents"; fail=1
+      note "FAIL make zip ZIP_FORMAT=zip cleanup or archive contents"; fail=1
     fi
   else
-    note "FAIL make zip execution"; fail=1
+    note "FAIL make zip ZIP_FORMAT=zip execution"; fail=1
   fi
 else
-  note "zip not installed, skipping make zip checks"
+  note "zip not installed, skipping make zip ZIP_FORMAT=zip checks"
 fi
 
 log "backup Git integration"

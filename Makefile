@@ -67,17 +67,42 @@ test: ## Run checks: bash -n, shellcheck if present, help completeness, dry-run 
 	@$(SCRIPTS)/test.sh
 
 ZIP_PREFIX := $(notdir $(CURDIR))
-ZIP_NAME ?= $(ZIP_PREFIX)-$(shell date +%Y%m%d-%H%M%S).zip
-zip: ## Replace previous archives and zip the working directory into ZIP_NAME (default: <folder>-<date-time>.zip)
+ZIP_FORMAT ?= 7z
+ZIP_EXT = $(if $(filter zip,$(ZIP_FORMAT)),zip,7z)
+ZIP_NAME ?= $(ZIP_PREFIX)-$(shell date +%Y%m%d-%H%M%S).$(ZIP_EXT)
+zip: ## Archive working directory into ZIP_NAME using 7z, or zip with ZIP_FORMAT=zip
 	@set -euo pipefail; \
-	command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)"; exit 1; }; \
+	format="$(ZIP_FORMAT)"; \
+	case "$$format" in \
+	  7z|7zip) \
+	    sevenz=""; \
+	    for cmd in 7z 7zz 7za; do if command -v "$$cmd" >/dev/null 2>&1; then sevenz="$$cmd"; break; fi; done; \
+	    [ -n "$$sevenz" ] || { echo "error: '7z' is not installed (sudo dnf install 7zip)" >&2; exit 1; } ;; \
+	  zip) \
+	    command -v zip >/dev/null 2>&1 || { echo "error: 'zip' is not installed (sudo dnf install zip)" >&2; exit 1; } ;; \
+	  *) \
+	    echo "error: unsupported ZIP_FORMAT '$$format' (expected 7z, 7zip, or zip)" >&2; exit 1 ;; \
+	esac; \
 	zip_name="$(ZIP_NAME)"; \
-	zip_rel="$${zip_name#./}"; \
+	pwd_abs="$$(realpath -e -- .)"; \
+	zip_abs="$$(realpath -m -- "$$zip_name")"; \
 	shopt -s nullglob; \
-	old_zips=("$(ZIP_PREFIX)"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].zip); \
-	if [ "$${#old_zips[@]}" -gt 0 ]; then rm -f -- "$${old_zips[@]}"; fi; \
+	old_archives=( \
+	  "$(ZIP_PREFIX)"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].7z \
+	  "$(ZIP_PREFIX)"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].zip \
+	); \
+	if [ "$${#old_archives[@]}" -gt 0 ]; then rm -f -- "$${old_archives[@]}"; fi; \
 	rm -f -- "$$zip_name"; \
-	zip -r "$$zip_name" . -x "$$zip_name" "$$zip_rel" "./$$zip_rel"; \
+	case "$$format" in \
+	  7z|7zip) \
+	    sevenz_ex=(); \
+	    case "$$zip_abs" in "$$pwd_abs"/*) sevenz_ex=(-x"!$${zip_abs#"$$pwd_abs"/}") ;; esac; \
+	    "$$sevenz" a -t7z -snl "$${sevenz_ex[@]}" -- "$$zip_name" . ;; \
+	  zip) \
+	    zip_ex=(); \
+	    case "$$zip_abs" in "$$pwd_abs"/*) zip_rel="$${zip_abs#"$$pwd_abs"/}"; zip_ex=(-x "$$zip_rel" "./$$zip_rel") ;; esac; \
+	    zip -r "$$zip_name" . "$${zip_ex[@]}" ;; \
+	esac; \
 	zip_bytes="$$(stat -c '%s' -- "$$zip_name")"; \
 	zip_size="$$(awk -v b="$$zip_bytes" 'BEGIN { b += 0; split("B KB MB GB TB", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } if (i == 1) printf "%d %s", b, u[i]; else printf "%.2f %s", b, u[i] }')"; \
 	echo "Created $$zip_name ($$zip_size)"
