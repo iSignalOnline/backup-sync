@@ -12,6 +12,7 @@
     "noninteractive",
     "pipx",
     "pycache",
+    "RDONLY",
     "repolist",
     "repoquery",
     "repositoryformatversion",

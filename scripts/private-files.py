@@ -20,14 +20,14 @@ def validate_private_path(path, item):
         raise ValueError(f"invalid private file path: {item}")
     parts = [part.lower() for part in path.parts]
     forbidden_dirs = {".git", ".ssh", ".gnupg", ".cache", "cache", "caches",
-                      "keyrings", "firefox", "google-chrome", "chromium", "microsoft-edge"}
+        "keyrings", "firefox", "google-chrome", "chromium", "microsoft-edge"}
     if any(part in forbidden_dirs for part in parts):
         raise ValueError(f"private file is in a sensitive or cache directory: {item}")
     if any(word in part for part in parts for word in
-           ("password", "credential", "secret", "token", "cookie", "history")):
+        ("password", "credential", "secret", "token", "cookie", "history")):
         raise ValueError(f"private file has a sensitive path: {item}")
     if any(part == ".env" or part.endswith(("-cred", ".key", ".pem", ".p12", ".pfx"))
-           or part.startswith(("id_rsa", "id_ed25519")) for part in parts):
+        or part.startswith(("id_rsa", "id_ed25519")) for part in parts):
         raise ValueError(f"private file has a sensitive path: {item}")
 
 
@@ -118,7 +118,7 @@ def transfer_file(source, target_parent, name, path, action, dry_run):
                 pass
     else:
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                     0o600, dir_fd=target_parent)
+            0o600, dir_fd=target_parent)
         try:
             with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
                 shutil.copyfileobj(src, target)
