@@ -13,3 +13,7 @@ __pycache__/
 .history/
 
 dotfiles.yaml
+
+./*.7z
+./*.zip
+./*-sync-*.sh
