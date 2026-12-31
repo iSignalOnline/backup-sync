@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Back up selected non-secret files to a Git-internal USB transfer folder."""
+"""Back up selected non-secret files and directories to a Git-internal folder."""
 import argparse
 import os
 import shutil
@@ -13,6 +13,22 @@ import config
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 PRIVATE_DIR = "rocky-sync-private"
+
+
+def validate_private_path(path, item):
+    if not path.parts or any(part in (".", "..") for part in path.parts):
+        raise ValueError(f"invalid private file path: {item}")
+    parts = [part.lower() for part in path.parts]
+    forbidden_dirs = {".git", ".ssh", ".gnupg", ".cache", "cache", "caches",
+                      "keyrings", "firefox", "google-chrome", "chromium", "microsoft-edge"}
+    if any(part in forbidden_dirs for part in parts):
+        raise ValueError(f"private file is in a sensitive or cache directory: {item}")
+    if any(word in part for part in parts for word in
+           ("password", "credential", "secret", "token", "cookie", "history")):
+        raise ValueError(f"private file has a sensitive path: {item}")
+    if any(part == ".env" or part.endswith(("-cred", ".key", ".pem", ".p12", ".pfx"))
+           or part.startswith(("id_rsa", "id_ed25519")) for part in parts):
+        raise ValueError(f"private file has a sensitive path: {item}")
 
 
 def configured_paths(path, home, repo, project):
@@ -30,22 +46,10 @@ def configured_paths(path, home, repo, project):
                 path = path.relative_to(home)
             except ValueError:
                 raise ValueError(f"private file must be inside HOME: {item}") from None
-        if not path.parts or any(part in (".", "..") for part in path.parts):
-            raise ValueError(f"invalid private file path: {item}")
+        validate_private_path(path, item)
         candidate = home / path
         if any(candidate == root or root in candidate.parents for root in (repo, project)):
             raise ValueError(f"private file must not be inside a repository: {item}")
-        parts = [part.lower() for part in path.parts]
-        forbidden_dirs = {".git", ".ssh", ".gnupg", ".cache", "cache", "caches",
-                          "keyrings", "firefox", "google-chrome", "chromium", "microsoft-edge"}
-        if any(part in forbidden_dirs for part in parts):
-            raise ValueError(f"private file is in a sensitive or cache directory: {item}")
-        if any(word in part for part in parts for word in
-               ("password", "credential", "secret", "token", "cookie", "history")):
-            raise ValueError(f"private file has a sensitive path: {item}")
-        if any(part == ".env" or part.endswith(("-cred", ".key", ".pem", ".p12", ".pfx"))
-               or part.startswith(("id_rsa", "id_ed25519")) for part in parts):
-            raise ValueError(f"private file has a sensitive path: {item}")
         if path not in result:
             result.append(path)
     return result
@@ -90,55 +94,102 @@ def open_file(parent, name):
     return fd
 
 
+def transfer_file(source, target_parent, name, path, action, dry_run):
+    existing = open_file(target_parent, name)
+    if existing is not None:
+        os.close(existing)
+        if action == "restore":
+            print(f"WARNING: local file exists, skipping private restore: {path}", file=sys.stderr)
+            return
+    if dry_run:
+        print(f"DRY-RUN: private {action} {path}")
+        return
+    if action == "backup":
+        fd, temp_path = tempfile.mkstemp(prefix=".rocky-sync-", dir=f"/proc/self/fd/{target_parent}")
+        temp_name = os.path.basename(temp_path)
+        try:
+            with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
+                shutil.copyfileobj(src, target)
+            os.replace(temp_name, name, src_dir_fd=target_parent, dst_dir_fd=target_parent)
+        finally:
+            try:
+                os.unlink(temp_name, dir_fd=target_parent)
+            except FileNotFoundError:
+                pass
+    else:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=target_parent)
+        try:
+            with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
+                shutil.copyfileobj(src, target)
+        except BaseException:
+            os.unlink(name, dir_fd=target_parent)
+            raise
+    print(f"private {action}: {path}")
+
+
+def transfer_tree(source_dir, target_dir, path, action, dry_run):
+    for name in os.listdir(source_dir):
+        child_path = path / name
+        validate_private_path(child_path, str(child_path))
+        entry = os.stat(name, dir_fd=source_dir, follow_symlinks=False)
+        if stat.S_ISDIR(entry.st_mode):
+            child_source = open_directory(source_dir, name)
+            child_target = open_directory(target_dir, name, create=not dry_run) if target_dir is not None else None
+            try:
+                transfer_tree(child_source, child_target, child_path, action, dry_run)
+            finally:
+                os.close(child_source)
+                if child_target is not None:
+                    os.close(child_target)
+        elif stat.S_ISREG(entry.st_mode):
+            source = open_file(source_dir, name)
+            try:
+                transfer_file(source, target_dir, name, child_path, action, dry_run)
+            finally:
+                os.close(source)
+        else:
+            raise ValueError(f"not a regular file or directory: {child_path}")
+
+
 def transfer(source_root, target_root, path, action, dry_run):
     source_parent = open_parent(source_root, path)
     try:
-        source = open_file(source_parent, path.name)
-    finally:
-        if source_parent is not None:
-            os.close(source_parent)
-    if source is None:
-        print(f"WARNING: private {action} source missing, skipping: {path}", file=sys.stderr)
-        return
-    try:
+        if source_parent is None:
+            source_info = None
+        else:
+            try:
+                source_info = os.stat(path.name, dir_fd=source_parent, follow_symlinks=False)
+            except FileNotFoundError:
+                source_info = None
+        if source_info is None:
+            print(f"WARNING: private {action} source missing, skipping: {path}", file=sys.stderr)
+            return
         target_parent = open_parent(target_root, path, create=not dry_run) if target_root is not None else None
         try:
-            existing = open_file(target_parent, path.name)
-            if existing is not None:
-                os.close(existing)
-                if action == "restore":
-                    print(f"WARNING: local file exists, skipping private restore: {path}", file=sys.stderr)
-                    return
-            if dry_run:
-                print(f"DRY-RUN: private {action} {path}")
-                return
-            if action == "backup":
-                fd, temp_path = tempfile.mkstemp(prefix=".rocky-sync-", dir=f"/proc/self/fd/{target_parent}")
-                temp_name = os.path.basename(temp_path)
+            if stat.S_ISDIR(source_info.st_mode):
+                source_dir = open_directory(source_parent, path.name)
+                target_dir = open_directory(target_parent, path.name, create=not dry_run) if target_parent is not None else None
                 try:
-                    with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
-                        shutil.copyfileobj(src, target)
-                    os.replace(temp_name, path.name, src_dir_fd=target_parent, dst_dir_fd=target_parent)
+                    transfer_tree(source_dir, target_dir, path, action, dry_run)
                 finally:
-                    try:
-                        os.unlink(temp_name, dir_fd=target_parent)
-                    except FileNotFoundError:
-                        pass
-            else:
-                fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                             0o600, dir_fd=target_parent)
+                    os.close(source_dir)
+                    if target_dir is not None:
+                        os.close(target_dir)
+            elif stat.S_ISREG(source_info.st_mode):
+                source = open_file(source_parent, path.name)
                 try:
-                    with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
-                        shutil.copyfileobj(src, target)
-                except BaseException:
-                    os.unlink(path.name, dir_fd=target_parent)
-                    raise
-            print(f"private {action}: {path}")
+                    transfer_file(source, target_parent, path.name, path, action, dry_run)
+                finally:
+                    os.close(source)
+            else:
+                raise ValueError(f"not a regular file or directory: {path}")
         finally:
             if target_parent is not None:
                 os.close(target_parent)
     finally:
-        os.close(source)
+        if source_parent is not None:
+            os.close(source_parent)
 
 
 def main():

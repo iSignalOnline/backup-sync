@@ -311,7 +311,7 @@ Each machine is uniquely identified by the **first 12 characters of the SHA-256 
 * `flatpak` — `installation` (`user` | `system`), `extra_apps`, `exclude_apps`, `sync_app_data`.
 * `etc_allowlist` & `dotfile_excludes` — Fine-grained inclusion/exclusion lists.
 * `config/dotfiles.yaml` — Project-wide list of individual home files to add to chezmoi during export.
-* `config/private.yaml` — Project-wide list of individual non-secret files for manual USB transfer.
+* `config/private.yaml` — Project-wide list of non-secret files and directories for manual USB transfer.
 
 **Supported YAML Subset:** Parsed by `scripts/config.py` using the Python 3 standard library (no PyYAML required). Supports 2-space indented nested maps, booleans, numbers, plain/quoted strings, inline lists (`[a, b]`), block lists (`- item`), and `#` comments. Anchors, multiline strings, and tabs are not supported.
 
@@ -398,15 +398,20 @@ Synchronization is **additive by default**. Removing a package from Machine A wi
 
 ## Private files for USB transfer
 
-List individual non-secret files in the project's `config/private.yaml`:
+List non-secret files and directories in the project's `config/private.yaml`.
+Directories are copied recursively, including empty directories:
 
 ```yaml
 files:
   - ~/Documents/example.txt
+  - ~/Documents/work
 ```
 
 `make backup` copies them to `.backup-repo/.git/rocky-sync-private/`, preserving
-their paths relative to your home directory. This Git-internal folder is not
+their paths relative to your home directory. Directory contents are merged
+during backup and restore; restore never overwrites existing local files.
+Symlinks, special files, and nested paths that match the sensitive-path rules
+are rejected. This Git-internal folder is not
 tracked or pushed. If `REPO_DIR` is customized, use its `.git/rocky-sync-private/`
 instead. Git worktrees and checkout layouts where `.git` is not a directory
 are not supported for private files.
@@ -417,18 +422,18 @@ whole `.git` directory: it contains Git configuration and credentials. Ensure
 the copied folder is accessible only to your user (`chmod 700` on the folder).
 The files are unencrypted; protect the USB device accordingly.
 
-With the same list on the destination, `make restore` restores listed files
-after the normal restore. Missing private folders or files are skipped with a
-warning, and existing local files are never overwritten. Backup also skips
-missing local files; any older private copy remains. Removing an entry from the
-list does not delete its existing private copy. Files are stored and restored
-with mode `0600`; directories created by this feature use `0700`. `make sync`,
+With the same list on the destination, `make restore` restores listed files and
+directories after the normal restore. Missing private folders or paths are
+skipped with a warning, and existing local files are never overwritten. Backup
+also skips missing local paths; any older private copy remains. Removing an
+entry from the list does not delete its existing private copy. Files are stored
+and restored with mode `0600`; directories created by this feature use `0700`. `make sync`,
 `make export`, and `make apply` do not transfer these private files.
 
-List only non-secret regular files inside your home directory; symbolic links,
-directories, common sensitive paths, and cache paths are rejected. Never list
-passwords, cookies, browsing history, keys, or caches. Filename checks cannot
-guarantee that a file's contents are safe.
+List only non-secret regular files and directories inside your home directory;
+symbolic links, special files, common sensitive paths, and cache paths are
+rejected. Never list passwords, cookies, browsing history, keys, or caches.
+Filename checks cannot guarantee that file contents are safe.
 
 ## Managing Dotfiles with chezmoi
 

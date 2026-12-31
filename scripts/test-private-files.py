@@ -81,6 +81,44 @@ class PrivateFilesTest(unittest.TestCase):
         self.config.write_text("files: false\n")
         self.assertNotEqual(self.run_transfer("backup", check=False).returncode, 0)
 
+    def test_directory_backup_restore_and_conflicts(self):
+        directory = self.home / "Documents/work"
+        (directory / "nested/empty").mkdir(parents=True)
+        (directory / "note.txt").write_text("work note\n")
+        (directory / "nested/data.txt").write_text("nested data\n")
+        self.config.write_text("files:\n  - ~/Documents/work\n")
+
+        self.run_transfer("backup")
+        saved = self.repo / ".git/rocky-sync-private/Documents/work"
+        self.assertEqual((saved / "note.txt").read_text(), "work note\n")
+        self.assertEqual((saved / "nested/data.txt").read_text(), "nested data\n")
+        self.assertTrue((saved / "nested/empty").is_dir())
+        self.assertEqual(stat.S_IMODE((saved / "nested").stat().st_mode), 0o700)
+
+        shutil.rmtree(directory)
+        (directory / "nested").mkdir(parents=True)
+        (directory / "nested/data.txt").write_text("local change\n")
+        self.run_transfer("restore")
+        self.assertEqual((directory / "note.txt").read_text(), "work note\n")
+        self.assertEqual((directory / "nested/data.txt").read_text(), "local change\n")
+        self.assertTrue((directory / "nested/empty").is_dir())
+        self.assertEqual(stat.S_IMODE((directory / "nested").stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((directory / "nested/empty").stat().st_mode), 0o700)
+
+    def test_directory_rejects_symlinks_and_sensitive_paths(self):
+        directory = self.home / "Documents/work"
+        directory.mkdir(parents=True)
+        outside = self.root / "outside.txt"
+        outside.write_text("outside\n")
+        (directory / "link.txt").symlink_to(outside)
+        self.config.write_text("files:\n  - ~/Documents/work\n")
+        self.assertNotEqual(self.run_transfer("backup", check=False).returncode, 0)
+
+        (directory / "link.txt").unlink()
+        (directory / "token.txt").write_text("sensitive\n")
+        self.assertNotEqual(self.run_transfer("backup", check=False).returncode, 0)
+        self.assertEqual(outside.read_text(), "outside\n")
+
     def test_symlinks_are_rejected(self):
         outside = self.root / "outside"
         outside.mkdir()
