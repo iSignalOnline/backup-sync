@@ -16,4 +16,4 @@ dotfiles.yaml
 
 ./*.7z
 ./*.zip
-./*-sync-*.sh
+./rocky-sync*.sh
