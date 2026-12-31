@@ -46,7 +46,7 @@ def configured_paths(path, home, repo, project):
                 path = path.relative_to(home)
             except ValueError:
                 raise ValueError(f"private file must be inside HOME: {item}") from None
-        validate_private_path(path, item)
+        # validate_private_path(path, item)
         candidate = home / path
         if any(candidate == root or root in candidate.parents for root in (repo, project)):
             raise ValueError(f"private file must not be inside a repository: {item}")

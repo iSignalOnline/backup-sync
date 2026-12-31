@@ -154,7 +154,8 @@ cat > "$tmp/project/scripts/export.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'export %s\n' "$*" >> "$WORKFLOW_CALLS"
-if [ "$DRY_RUN" != 1 ]; then printf 'current PC\n' > "$REPO_DIR/state/from-current-pc"; fi
+if [ "$DRY_RUN" != 1 ]; then printf '%s\n' "${EXPORT_TEST_VALUE:-current PC}" > "$REPO_DIR/state/from-current-pc"; fi
+exit "${EXPORT_TEST_EXIT:-0}"
 EOF
 chmod +x "$tmp/project/scripts/apply.sh" "$tmp/project/scripts/export.sh"
 workflow_calls="$tmp/workflow-calls"
@@ -305,6 +306,7 @@ if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp
   echo "backup accepted existing uncommitted data" >&2; exit 1
 fi
 [[ "$output" == *"backup data has uncommitted changes"* ]]
+[[ "$output" == *"git -C $backup status --short"* && "$output" == *"git-sync.sh push --include-report"* ]]
 [ ! -s "$workflow_calls" ] && [ -f "$backup/state/pending" ]
 rm -- "$backup/state/pending"
 git -C "$backup" add unrelated
@@ -312,6 +314,7 @@ if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp
   echo "backup accepted staged changes" >&2; exit 1
 fi
 [[ "$output" == *"backup checkout has staged changes"* ]]
+[[ "$output" == *"git -C $backup restore --staged -- :/"* ]]
 git -C "$backup" restore --staged unrelated
 
 git -C "$backup" commit -q --allow-empty -m 'existing local commit'
@@ -322,10 +325,44 @@ if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp
   echo "backup accepted unpublished commits" >&2; exit 1
 fi
 [[ "$output" == *"backup checkout has unpublished commits"* ]]
+[[ "$output" == *"git -C $backup log --oneline FETCH_HEAD..HEAD"* && "$output" == *"git-sync.sh push --include-report"* ]]
 [ ! -s "$workflow_calls" ]
 [ "$(git -C "$backup" rev-parse HEAD)" = "$local_only_head" ]
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$remote_before" ]
 git -C "$backup" push -q "$tmp/private.git" main
+
+remote_before="$(git --git-dir="$tmp/private.git" rev-parse main)"
+if WORKFLOW_CALLS="$workflow_calls" EXPORT_TEST_VALUE=partial EXPORT_TEST_EXIT=1 \
+    make --no-print-directory -C "$tmp/project" backup >/dev/null 2>&1; then
+  echo "backup accepted a failed export" >&2; exit 1
+fi
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted changes left by a failed export" >&2; exit 1
+fi
+[[ "$output" == *"backup data has uncommitted changes"* && "$output" == *"git-sync.sh push --include-report"* ]]
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$remote_before" ]
+"$tmp/project/scripts/git-sync.sh" push --include-report
+WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup
+git --git-dir="$tmp/private.git" merge-base --is-ancestor "$remote_before" main
+
+remote_before="$(git --git-dir="$tmp/private.git" rev-parse main)"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/private.git/hooks/pre-receive"
+chmod +x "$tmp/private.git/hooks/pre-receive"
+if WORKFLOW_CALLS="$workflow_calls" EXPORT_TEST_VALUE=push-failure \
+    make --no-print-directory -C "$tmp/project" backup >/dev/null 2>&1; then
+  echo "backup accepted a rejected push" >&2; exit 1
+fi
+failed_push_head="$(git -C "$backup" rev-parse HEAD)"
+[ "$failed_push_head" != "$remote_before" ]
+rm -- "$tmp/private.git/hooks/pre-receive"
+if output="$(WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup 2>&1)"; then
+  echo "backup accepted a commit left by a failed push" >&2; exit 1
+fi
+[[ "$output" == *"backup checkout has unpublished commits"* && "$output" == *"git-sync.sh push --include-report"* ]]
+"$tmp/project/scripts/git-sync.sh" push --include-report
+[ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$failed_push_head" ]
+WORKFLOW_CALLS="$workflow_calls" make --no-print-directory -C "$tmp/project" backup
+git --git-dir="$tmp/private.git" merge-base --is-ancestor "$remote_before" main
 
 printf 'changed\n' > "$backup/state/packages.txt"
 missing_url='https://test:dummy-token@backup.invalid/missing.git'

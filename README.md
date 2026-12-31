@@ -201,7 +201,12 @@ Before `make backup`, commit or otherwise resolve existing changes under
 machine config; it also refuses any staged changes. This prevents unrelated
 existing changes from being included in the backup. After pulling, backup also
 refuses unpublished commits; review and push those separately before retrying.
-It does not reset or delete changes. Both workflows use the same lock as
+Failures can leave exported changes, staged changes, or an unpublished commit.
+On the next backup, the error shows commands to review and recover them without
+resetting history. The suggested push commits all pending backup data, so review
+it first; it may include an incomplete export. Fix the original error and retry
+`make backup` afterward. `make backup-reset` is not needed for this recovery.
+Neither workflow resets or deletes changes. Both workflows use the same lock as
 `make sync`. In dry-run mode the pull is only previewed, so restore previews the
 current local checkout and backup cannot check for unpublished commits.
 

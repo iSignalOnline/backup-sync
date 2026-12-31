@@ -39,17 +39,35 @@ require_machine_config >/dev/null
 log "$mode starting for $(cfg_get machine_name) ($(machine_hash)), role=$(cfg_get role), DRY_RUN=$DRY_RUN"
 
 if [ "$mode" = "backup" ]; then
-  git -C "$REPO_DIR" diff --cached --quiet \
-    || die "backup checkout has staged changes; review and commit or unstage them before backup"
+  printf -v recovery_repo '%q' "$REPO_DIR"
+  printf -v recovery_push '%q' "$PROJECT_DIR/scripts/git-sync.sh"
+  if ! git -C "$REPO_DIR" diff --cached --quiet; then
+    die "backup checkout has staged changes; review them with:
+  git -C $recovery_repo status --short
+  git -C $recovery_repo diff --cached
+To unstage all changes without deleting them, run:
+  git -C $recovery_repo restore --staged -- :/
+Then retry make backup and follow any further recovery instructions."
+  fi
   changes="$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- config/machines state dotfiles state.yml)"
-  [ -z "$changes" ] || die "backup data has uncommitted changes; review and commit or remove them before backup"
+  [ -z "$changes" ] || die "backup data has uncommitted changes; review them with:
+  git -C $recovery_repo status --short
+  git -C $recovery_repo diff
+Review untracked files listed by status separately.
+After reviewing, to commit and push ALL pending backup data, run:
+  $recovery_push push --include-report
+Then retry make backup. This does not reset backup history."
 fi
 "$PROJECT_DIR/scripts/git-sync.sh" pull
 if [ "$mode" = "backup" ] && ! is_dry_run; then
   local_head="$(git -C "$REPO_DIR" rev-parse HEAD)"
   remote_head="$(git -C "$REPO_DIR" rev-parse FETCH_HEAD)"
   [ "$local_head" = "$remote_head" ] \
-    || die "backup checkout has unpublished commits; review and push them separately before backup"
+    || die "backup checkout has unpublished commits; review them with:
+  git -C $recovery_repo log --oneline FETCH_HEAD..HEAD
+After reviewing, to push the commits, run:
+  $recovery_push push --include-report
+Then retry make backup. This does not reset backup history."
 fi
 case "$mode" in
   sync)
