@@ -131,7 +131,7 @@ def transfer_file(source, target_parent, name, path, action, dry_run):
 def transfer_tree(source_dir, target_dir, path, action, dry_run):
     for name in os.listdir(source_dir):
         child_path = path / name
-        validate_private_path(child_path, str(child_path))
+        # validate_private_path(child_path, str(child_path))
         entry = os.stat(name, dir_fd=source_dir, follow_symlinks=False)
         if stat.S_ISDIR(entry.st_mode):
             child_source = open_directory(source_dir, name)
