@@ -54,6 +54,80 @@ for item in test-owner/test-copr test-remote org.example.Test test-unit.service 
   grep -Fq "$item" "$tmp/output" || { echo "state item missing: $item" >&2; exit 1; }
 done
 
+mkdir -p "$state/dnf/repos.d" "$tmp/repos"
+printf 'new repository\n' > "$state/dnf/repos.d/new.repo"
+printf 'backup repository\n' > "$state/dnf/repos.d/existing.repo"
+printf 'local repository\n' > "$tmp/repos/existing.repo"
+printf 'must not copy\n' > "$state/dnf/repos.d/Rocky-test.repo"
+printf 'must not copy\n' > "$state/dnf/repos.d/epel-test.repo"
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Add missing third-party repository files$/ {copy=1} /^    - name: Enable exported COPRs$/ {copy=0} copy {print}' "$project/system/site.yml"
+} > "$tmp/repos.yml"
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/repos.yml" \
+    --check -e "@$tmp/enabled.json" -e "state_dir=$state" -e "dnf_repo_target_dir=$tmp/repos" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2; echo "repository preview failed" >&2; exit 1
+fi
+[ ! -e "$tmp/repos/new.repo" ]
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$tmp/repos.yml" \
+    -e "@$tmp/enabled.json" -e "state_dir=$state" -e "dnf_repo_target_dir=$tmp/repos" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2; echo "repository restore failed" >&2; exit 1
+fi
+[ "$(cat "$tmp/repos/new.repo")" = 'new repository' ]
+[ "$(cat "$tmp/repos/existing.repo")" = 'local repository' ]
+[ ! -e "$tmp/repos/Rocky-test.repo" ] && [ ! -e "$tmp/repos/epel-test.repo" ]
+
+printf 'nonexistent-preview-package\n' > "$state/dnf/packages.txt"
+cat > "$tmp/dnf-only.json" <<'EOF'
+{"sync":{"dnf":true,"flatpak":false,"system_services":false,"selinux":false,"firewalld":false,"etc_files":false},"dnf":{}}
+EOF
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible-playbook -i localhost, -c local "$project/system/site.yml" \
+    --check --start-at-task 'Read exported DNF package list' \
+    -e "@$tmp/dnf-only.json" -e "state_dir=$state" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2; echo "DNF package preview failed before repository setup" >&2; exit 1
+fi
+grep -q 'Package availability will be checked during apply' "$tmp/output"
+grep -q 'nonexistent-preview-package' "$tmp/output"
+
+mkdir -p "$tmp/library"
+cat > "$tmp/library/test_dnf.py" <<'EOF'
+#!/usr/bin/python
+import os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(name=dict(type='list'), state=dict(type='str')),
+                       supports_check_mode=True)
+if not os.path.isfile(os.environ['DNF_TEST_REPO']):
+    module.fail_json(msg='repository was not restored before package installation')
+if 'nonexistent-preview-package' in module.params['name']:
+    module.fail_json(msg='package unavailable')
+module.exit_json(changed=False)
+EOF
+{
+  printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
+  awk '/^    - name: Add missing third-party repository files$/ {copy=1} /^    - name: Enable exported COPRs$/ {copy=0} copy {print}' "$project/system/site.yml"
+  awk '/^    - name: Read exported DNF package list$/ {copy=1} /^    - name: Remove ONLY explicitly absent DNF packages$/ {copy=0} copy {sub("ansible.builtin.dnf:", "test_dnf:"); print}' "$project/system/site.yml"
+} > "$tmp/repo-packages.yml"
+rm -- "$tmp/repos/new.repo"
+printf 'available-package\n' > "$state/dnf/packages.txt"
+if ! ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_LIBRARY="$tmp/library" \
+    ANSIBLE_FILTER_PLUGINS="$project/system/filter_plugins" DNF_TEST_REPO="$tmp/repos/new.repo" \
+    ansible-playbook -i localhost, -c local "$tmp/repo-packages.yml" \
+    -e "@$tmp/dnf-only.json" -e "state_dir=$state" -e "dnf_packages_file=$state/dnf/packages.txt" \
+    -e "dnf_repo_target_dir=$tmp/repos" > "$tmp/output" 2>&1; then
+  cat "$tmp/output" >&2; echo "package install did not follow repository restore" >&2; exit 1
+fi
+printf 'nonexistent-preview-package\n' > "$state/dnf/packages.txt"
+if ANSIBLE_CONFIG="$tmp/ansible.cfg" ANSIBLE_LIBRARY="$tmp/library" \
+    ANSIBLE_FILTER_PLUGINS="$project/system/filter_plugins" DNF_TEST_REPO="$tmp/repos/new.repo" \
+    ansible-playbook -i localhost, -c local "$tmp/repo-packages.yml" \
+    -e "@$tmp/dnf-only.json" -e "state_dir=$state" -e "dnf_packages_file=$state/dnf/packages.txt" \
+    -e "dnf_repo_target_dir=$tmp/repos" > "$tmp/output" 2>&1; then
+  echo "unavailable package did not fail during apply" >&2; exit 1
+fi
+grep -q 'package unavailable' "$tmp/output"
+printf ' pkg-one \n\npkg-two\n' > "$state/dnf/packages.txt"
+
 {
   printf '%s\n' '---' '- hosts: localhost' '  gather_facts: false' '  tasks:'
   awk '/^    - name: Read exported DNF package list$/ {copy=1} /^    - name: Install DNF packages/ {copy=0} copy {print}' "$project/system/site.yml"

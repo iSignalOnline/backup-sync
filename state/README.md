@@ -4,7 +4,7 @@ Generated in the private backup checkout's `state/` directory by
 `make export` / `make sync`. Lists, file payloads, and JSON permission metadata:
 
 - `dnf/` — manually-installed packages, groups, enabled repos/COPRs,
-  third-party `.repo` reference copies, local-RPM manifest
+  third-party `.repo` files (added only if missing during apply), local-RPM manifest
 - `flatpak/` — remotes, apps (scope + origin), per-app overrides
 - `vscode/` — extension IDs
 - `extras/` — pipx / uv / npm / pnpm / cargo lists, plus the Snap list
