@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Export GNOME settings (dconf dump, host-specific keys pruned) and
-# refresh chezmoi-managed dotfiles.
+# refresh chezmoi-managed dotfiles and system files.
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -52,19 +52,24 @@ if section_enabled dotfiles; then
         warn "configured dotfile does not exist, skipping: $entry"
         continue
       fi
-      relative="${candidate#"$target_home/"}"
-      if grep -Fzx -- "$relative" "$managed_paths" >/dev/null; then
-        continue
+
+      if [[ "$candidate" == "$target_home/"* ]]; then
+        relative="${candidate#"$target_home/"}"
+        if grep -Fzx -- "$relative" "$managed_paths" >/dev/null; then
+          continue
+        else
+          result=$?
+          [ "$result" = 1 ] || die "could not inspect managed dotfiles"
+        fi
+        run chezmoi --source="$REPO_DIR/dotfiles" --no-tty add "$candidate"
+        if is_dry_run; then
+          printf '%s\0' "$relative" >> "$managed_paths"
+        else
+          chezmoi --source="$REPO_DIR/dotfiles" managed --include=files,dirs,symlinks \
+            --path-style=relative -0 > "$managed_paths"
+        fi
       else
-        result=$?
-        [ "$result" = 1 ] || die "could not inspect managed dotfiles"
-      fi
-      run chezmoi --source="$REPO_DIR/dotfiles" --no-tty add "$candidate"
-      if is_dry_run; then
-        printf '%s\0' "$relative" >> "$managed_paths"
-      else
-        chezmoi --source="$REPO_DIR/dotfiles" managed --include=files,dirs,symlinks \
-          --path-style=relative -0 > "$managed_paths"
+        run chezmoi --source="$REPO_DIR/system-files" --destination=/ --no-tty add "$candidate"
       fi
     done <<< "$configured_files"
 
@@ -77,6 +82,10 @@ if section_enabled dotfiles; then
       done < "$managed_paths"
       python3 "$PROJECT_DIR/scripts/permissions.py" capture < "$permissions_paths" > "$permissions_json"
       write_file "$(state_dir)/dotfiles-permissions.json" < "$permissions_json"
+    fi
+
+    if [ -d "$REPO_DIR/system-files" ]; then
+      run chezmoi --source="$REPO_DIR/system-files" --destination=/ re-add
     fi
   fi
 fi
