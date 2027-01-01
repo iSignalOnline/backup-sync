@@ -193,7 +193,8 @@ enabled DNF repositories. If updates are available, it asks for confirmation
 interactively before running `dnf upgrade --refresh -y`. Declining or having no
 updates continues the restore; a failed check or update stops it.
 The update is skipped when `sync.dnf` is disabled or DNF is unavailable.
-It requires sudo authorization; non-interactive runs cannot prompt for it.
+It requires sudo authorization: interactive runs can prompt in the terminal,
+while non-interactive runs cannot prompt.
 `make apply` and `make sync` do not perform this update. `DRY_RUN=1` previews
 the update without running it.
 
