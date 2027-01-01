@@ -104,14 +104,25 @@ case "$mode" in
     if section_enabled dnf; then
       if have dnf; then
         if is_dry_run; then
+          printf 'DRY-RUN: sudo -A dnf check-update --refresh\n'
           printf 'DRY-RUN: sudo -A dnf upgrade --refresh -y\n'
-        elif confirm "Update installed DNF packages before restoring?"; then
+        else
           sudo_args=(-A)
           if [ ! -t 0 ]; then sudo_args+=(-n); fi
-          sudo "${sudo_args[@]}" dnf upgrade --refresh -y \
-            || die "DNF update failed; backup was not restored"
-        else
-          die "DNF update declined; backup was not restored"
+          update_status=0
+          sudo "${sudo_args[@]}" dnf check-update --refresh || update_status=$?
+          case "$update_status" in
+            0) log "No DNF updates available" ;;
+            100)
+              if confirm "Update installed DNF packages before restoring?"; then
+                sudo "${sudo_args[@]}" dnf upgrade --refresh -y \
+                  || die "DNF update failed; backup was not restored"
+              else
+                log "DNF update declined; continuing restore"
+              fi
+              ;;
+            *) die "DNF update check failed; backup was not restored" ;;
+          esac
         fi
       else
         warn "dnf not found, skipping system updates before restore"
