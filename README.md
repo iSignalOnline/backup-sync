@@ -167,7 +167,7 @@ All targets support `DRY_RUN=1` (preview mode) and `YES=1` (skip confirmation pr
 | `make sync` | Full workflow: pull → apply → export → commit → push. |
 | `make backup` | Pull → export this machine → commit → push; never applies remote state. |
 | `make backup-state` | Show aggregate backup checkout statistics without changing files. |
-| `make restore` | Pull → update installed DNF packages → apply backup state; never exports or pushes. |
+| `make restore` | Pull → optionally update installed DNF packages → apply backup state; never exports or pushes. |
 | `make export` | Export current machine state into the backup repo without pushing. |
 | `make apply` | Apply repository state locally (runs Ansible `--check --diff` first). |
 | `make diff` | Run Ansible in check mode and display diffs without making changes. |
@@ -188,9 +188,10 @@ browser settings that have not been restored locally. Dotfiles must already be
 added to chezmoi. Restore applies the shared state using the existing additive
 restore rules.
 
-Before applying state, `make restore` updates installed packages from the
-machine's enabled DNF repositories (`dnf upgrade --refresh -y`). It asks for
-confirmation interactively, and stops if the update fails or is declined.
+Before applying state, `make restore` checks for updates from the machine's
+enabled DNF repositories. If updates are available, it asks for confirmation
+interactively before running `dnf upgrade --refresh -y`. Declining or having no
+updates continues the restore; a failed check or update stops it.
 The update is skipped when `sync.dnf` is disabled or DNF is unavailable.
 It requires sudo authorization; non-interactive runs cannot prompt for it.
 `make apply` and `make sync` do not perform this update. `DRY_RUN=1` previews
