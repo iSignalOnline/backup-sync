@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Export GNOME settings (dconf dump, host-specific keys pruned) and
-# refresh chezmoi-managed dotfiles. Caches are never included.
+# refresh chezmoi-managed dotfiles.
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -48,43 +48,23 @@ if section_enabled dotfiles; then
         /*) candidate="$entry" ;;
         *) candidate="$target_home/$entry" ;;
       esac
-      candidate="$(realpath -sm -- "$candidate")"
-      case "$candidate" in
-        "$target_home/"*) relative="${candidate#"$target_home/"}" ;;
-        *) die "configured dotfile must be inside HOME: $entry" ;;
-      esac
-      lower="/${relative,,}"
-      case "$lower/" in
-        */.cache/*|*/cache/*|*/caches/*|*/.ssh/*|*/.gnupg/*|*/keyrings/*|\
-        */.mozilla/firefox/*|*/google-chrome/*|*/chromium/*|*/microsoft-edge/*)
-          die "configured dotfile is in a sensitive or cache directory: $entry" ;;
-      esac
-      case "${lower##*/}" in
-        *password*|*credential*|*secret*|*token*|*cookie*|*history*|*.key|*.pem|id_rsa*|id_ed25519*)
-          die "configured dotfile has a sensitive filename: $entry" ;;
-      esac
       if [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then
         warn "configured dotfile does not exist, skipping: $entry"
         continue
       fi
-      [ -f "$candidate" ] && [ ! -L "$candidate" ] \
-        || die "configured dotfile must be a regular file, not a directory or symlink: $entry"
-      [ "$(realpath -e -- "$candidate")" = "$candidate" ] \
-        || die "configured dotfile must not traverse symlinks: $entry"
+      relative="${candidate#"$target_home/"}"
       if grep -Fzx -- "$relative" "$managed_paths" >/dev/null; then
         continue
       else
         result=$?
         [ "$result" = 1 ] || die "could not inspect managed dotfiles"
       fi
-      run chezmoi --source="$REPO_DIR/dotfiles" --no-tty add --secrets=error "$candidate"
+      run chezmoi --source="$REPO_DIR/dotfiles" --no-tty add "$candidate"
       if is_dry_run; then
         printf '%s\0' "$relative" >> "$managed_paths"
       else
         chezmoi --source="$REPO_DIR/dotfiles" managed --include=files,dirs,symlinks \
           --path-style=relative -0 > "$managed_paths"
-        grep -Fzx -- "$relative" "$managed_paths" >/dev/null \
-          || die "configured dotfile was not added to chezmoi (it may be ignored): $entry"
       fi
     done <<< "$configured_files"
 

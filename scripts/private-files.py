@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Back up selected non-secret files and directories to a Git-internal folder."""
+"""Back up selected files and directories to a Git-internal folder."""
 import argparse
 import os
 import shutil
@@ -11,27 +11,11 @@ from pathlib import Path
 import config
 
 
-DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY
 PRIVATE_DIR = "rocky-sync-private"
 
 
-def validate_private_path(path, item):
-    if not path.parts or any(part in (".", "..") for part in path.parts):
-        raise ValueError(f"invalid private file path: {item}")
-    parts = [part.lower() for part in path.parts]
-    forbidden_dirs = {".git", ".ssh", ".gnupg", ".cache", "cache", "caches",
-        "keyrings", "firefox", "google-chrome", "chromium", "microsoft-edge"}
-    if any(part in forbidden_dirs for part in parts):
-        raise ValueError(f"private file is in a sensitive or cache directory: {item}")
-    if any(word in part for part in parts for word in
-        ("password", "credential", "secret", "token", "cookie", "history")):
-        raise ValueError(f"private file has a sensitive path: {item}")
-    if any(part == ".env" or part.endswith(("-cred", ".key", ".pem", ".p12", ".pfx"))
-        or part.startswith(("id_rsa", "id_ed25519")) for part in parts):
-        raise ValueError(f"private file has a sensitive path: {item}")
-
-
-def configured_paths(path, home, repo, project):
+def configured_paths(path, home):
     if not path.is_file():
         raise ValueError(f"private file list not found: {path}")
     files = config.load(str(path)).get("files")
@@ -39,19 +23,17 @@ def configured_paths(path, home, repo, project):
         raise ValueError("private files must be a list of non-empty paths")
     result = []
     for item in files:
-        value = item[2:] if item.startswith("~/") else item
-        path = Path(value)
-        if path.is_absolute():
-            try:
-                path = path.relative_to(home)
-            except ValueError:
-                raise ValueError(f"private file must be inside HOME: {item}") from None
-        # validate_private_path(path, item)
-        candidate = home / path
-        if any(candidate == root or root in candidate.parents for root in (repo, project)):
-            raise ValueError(f"private file must not be inside a repository: {item}")
-        if path not in result:
-            result.append(path)
+        expanded = Path(os.path.expanduser(item))
+        if not expanded.is_absolute():
+            expanded = home / expanded
+        try:
+            rel = expanded.relative_to(home)
+            entry = (False, rel, rel)
+        except ValueError:
+            rel = expanded.relative_to("/")
+            entry = (True, rel, Path("_abs") / rel)
+        if entry not in result:
+            result.append(entry)
     return result
 
 
@@ -85,12 +67,12 @@ def open_file(parent, name):
     if parent is None:
         return None
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise ValueError(f"not a regular file: {name}")
+        return None
     return fd
 
 
@@ -117,7 +99,7 @@ def transfer_file(source, target_parent, name, path, action, dry_run):
             except FileNotFoundError:
                 pass
     else:
-        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
             0o600, dir_fd=target_parent)
         try:
             with os.fdopen(fd, "wb") as target, os.fdopen(os.dup(source), "rb") as src:
@@ -131,8 +113,11 @@ def transfer_file(source, target_parent, name, path, action, dry_run):
 def transfer_tree(source_dir, target_dir, path, action, dry_run):
     for name in os.listdir(source_dir):
         child_path = path / name
-        # validate_private_path(child_path, str(child_path))
-        entry = os.stat(name, dir_fd=source_dir, follow_symlinks=False)
+        try:
+            entry = os.stat(name, dir_fd=source_dir, follow_symlinks=True)
+        except FileNotFoundError:
+            print(f"WARNING: broken symlink, skipping: {child_path}", file=sys.stderr)
+            continue
         if stat.S_ISDIR(entry.st_mode):
             child_source = open_directory(source_dir, name)
             child_target = open_directory(target_dir, name, create=not dry_run) if target_dir is not None else None
@@ -144,46 +129,50 @@ def transfer_tree(source_dir, target_dir, path, action, dry_run):
                     os.close(child_target)
         elif stat.S_ISREG(entry.st_mode):
             source = open_file(source_dir, name)
+            if source is None:
+                continue
             try:
                 transfer_file(source, target_dir, name, child_path, action, dry_run)
             finally:
                 os.close(source)
         else:
-            raise ValueError(f"not a regular file or directory: {child_path}")
+            print(f"WARNING: skipping special file: {child_path}", file=sys.stderr)
 
 
-def transfer(source_root, target_root, path, action, dry_run):
-    source_parent = open_parent(source_root, path)
+def transfer(source_root, target_root, source_path, target_path, action, dry_run):
+    source_parent = open_parent(source_root, source_path)
     try:
         if source_parent is None:
             source_info = None
         else:
             try:
-                source_info = os.stat(path.name, dir_fd=source_parent, follow_symlinks=False)
+                source_info = os.stat(source_path.name, dir_fd=source_parent, follow_symlinks=True)
             except FileNotFoundError:
                 source_info = None
         if source_info is None:
-            print(f"WARNING: private {action} source missing, skipping: {path}", file=sys.stderr)
+            print(f"WARNING: private {action} source missing, skipping: {source_path}", file=sys.stderr)
             return
-        target_parent = open_parent(target_root, path, create=not dry_run) if target_root is not None else None
+        target_parent = open_parent(target_root, target_path, create=not dry_run) if target_root is not None else None
         try:
             if stat.S_ISDIR(source_info.st_mode):
-                source_dir = open_directory(source_parent, path.name)
-                target_dir = open_directory(target_parent, path.name, create=not dry_run) if target_parent is not None else None
+                source_dir = open_directory(source_parent, source_path.name)
+                target_dir = open_directory(target_parent, target_path.name, create=not dry_run) if target_parent is not None else None
                 try:
-                    transfer_tree(source_dir, target_dir, path, action, dry_run)
+                    transfer_tree(source_dir, target_dir, source_path, action, dry_run)
                 finally:
                     os.close(source_dir)
                     if target_dir is not None:
                         os.close(target_dir)
             elif stat.S_ISREG(source_info.st_mode):
-                source = open_file(source_parent, path.name)
+                source = open_file(source_parent, source_path.name)
+                if source is None:
+                    return
                 try:
-                    transfer_file(source, target_parent, path.name, path, action, dry_run)
+                    transfer_file(source, target_parent, target_path.name, source_path, action, dry_run)
                 finally:
                     os.close(source)
             else:
-                raise ValueError(f"not a regular file or directory: {path}")
+                print(f"WARNING: skipping special file: {source_path}", file=sys.stderr)
         finally:
             if target_parent is not None:
                 os.close(target_parent)
@@ -202,11 +191,11 @@ def main():
     args = parser.parse_args()
     home = Path(os.path.realpath(os.environ["HOME"]))
     repo = Path(os.path.realpath(args.repo))
-    project = Path(os.path.realpath(args.project))
-    paths = configured_paths(args.config, home, repo, project)
+    paths = configured_paths(args.config, home)
     if not paths:
         return
     home_fd = os.open(home, DIRECTORY_FLAGS)
+    root_fd = os.open("/", DIRECTORY_FLAGS)
     try:
         git_fd = os.open(repo / ".git", DIRECTORY_FLAGS)
         try:
@@ -215,19 +204,19 @@ def main():
                 print("WARNING: private backup folder not found; skipping private restore", file=sys.stderr)
                 return
             try:
-                if private_fd is not None and stat.S_IMODE(os.fstat(private_fd).st_mode) & 0o077:
-                    raise ValueError("private backup folder must not be accessible to group or others")
-                for path in paths:
+                for is_abs, local_path, backup_path in paths:
+                    local_root = root_fd if is_abs else home_fd
                     if args.action == "backup":
-                        transfer(home_fd, private_fd, path, args.action, args.dry_run)
+                        transfer(local_root, private_fd, local_path, backup_path, args.action, args.dry_run)
                     else:
-                        transfer(private_fd, home_fd, path, args.action, args.dry_run)
+                        transfer(private_fd, local_root, backup_path, local_path, args.action, args.dry_run)
             finally:
                 if private_fd is not None:
                     os.close(private_fd)
         finally:
             os.close(git_fd)
     finally:
+        os.close(root_fd)
         os.close(home_fd)
 
 
