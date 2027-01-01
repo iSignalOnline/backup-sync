@@ -168,6 +168,7 @@ EOF
 cat > "$tmp/workflow-bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 printf 'sudo %s\n' "$*" >> "$WORKFLOW_CALLS"
+if [ -n "${SUDO_ASKPASS+x}" ] || [ -n "${SUDO_ASKPASS_REQUIRE+x}" ]; then exit 2; fi
 if [[ " $* " == *" check-update "* ]]; then exit "${UPDATE_CHECK_TEST_EXIT:-100}"; fi
 exit "${UPDATE_TEST_EXIT:-0}"
 EOF
@@ -189,20 +190,20 @@ PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
 [ "$(git -C "$backup" rev-parse HEAD)" = "$restore_head" ]
 [ "$(git --git-dir="$tmp/private.git" rev-parse main)" = "$restore_head" ]
 [ -f "$backup/state/restore-test" ]
-[ "$(cat "$workflow_calls")" = $'sudo -A -n dnf check-update --refresh\nsudo -A -n dnf upgrade --refresh -y\napply --ignore-role' ]
+[ "$(cat "$workflow_calls")" = $'sudo -n dnf check-update --refresh\nsudo -n dnf upgrade --refresh -y\napply --ignore-role' ]
 
 : > "$workflow_calls"
 output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
   make --no-print-directory -C "$tmp/project" restore DRY_RUN=1 </dev/null)"
-[[ "$output" == *"DRY-RUN: sudo -A dnf upgrade --refresh -y"* ]]
-[[ "$output" == *"DRY-RUN: sudo -A dnf check-update --refresh"* ]]
+[[ "$output" == *"DRY-RUN: sudo dnf upgrade --refresh -y"* ]]
+[[ "$output" == *"DRY-RUN: sudo dnf check-update --refresh"* ]]
 [ "$(cat "$workflow_calls")" = 'apply --ignore-role' ]
 
 : > "$workflow_calls"
-output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPDATE_CHECK_TEST_EXIT=0 \
+output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPDATE_CHECK_TEST_EXIT=0 SUDO_ASKPASS=/fake/askpass SUDO_ASKPASS_REQUIRE=force \
   make --no-print-directory -C "$tmp/project" restore </dev/null)"
 [[ "$output" == *"No DNF updates available"* ]]
-[ "$(cat "$workflow_calls")" = $'sudo -A -n dnf check-update --refresh\napply --ignore-role' ]
+[ "$(cat "$workflow_calls")" = $'sudo -n dnf check-update --refresh\napply --ignore-role' ]
 
 : > "$workflow_calls"
 if output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPDATE_CHECK_TEST_EXIT=1 \
@@ -210,7 +211,7 @@ if output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPD
   echo "restore continued after a failed DNF update check" >&2; exit 1
 fi
 [[ "$output" == *"DNF update check failed; backup was not restored"* ]]
-[ "$(cat "$workflow_calls")" = 'sudo -A -n dnf check-update --refresh' ]
+[ "$(cat "$workflow_calls")" = 'sudo -n dnf check-update --refresh' ]
 
 : > "$workflow_calls"
 if output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPDATE_TEST_EXIT=1 \
@@ -218,7 +219,7 @@ if output="$(PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" UPD
   echo "restore continued after a failed DNF update" >&2; exit 1
 fi
 [[ "$output" == *"DNF update failed; backup was not restored"* ]]
-[ "$(cat "$workflow_calls")" = $'sudo -A -n dnf check-update --refresh\nsudo -A -n dnf upgrade --refresh -y' ]
+[ "$(cat "$workflow_calls")" = $'sudo -n dnf check-update --refresh\nsudo -n dnf upgrade --refresh -y' ]
 
 if command -v script >/dev/null 2>&1; then
   : > "$workflow_calls"
@@ -226,11 +227,11 @@ if command -v script >/dev/null 2>&1; then
   printf 'n\n' | PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
     script -q -e -c "$restore_command" /dev/null > "$tmp/restore-output" 2>&1
   grep -q 'DNF update declined; continuing restore' "$tmp/restore-output"
-  [ "$(cat "$workflow_calls")" = $'sudo -A dnf check-update --refresh\napply --ignore-role' ]
+  [ "$(cat "$workflow_calls")" = $'sudo dnf check-update --refresh\napply --ignore-role' ]
   : > "$workflow_calls"
-  printf 'y\n' | PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" \
+  printf 'y\n' | PATH="$tmp/workflow-bin:$PATH" WORKFLOW_CALLS="$workflow_calls" SUDO_ASKPASS=/fake/askpass SUDO_ASKPASS_REQUIRE=force \
     script -q -e -c "$restore_command" /dev/null > "$tmp/restore-output" 2>&1
-  [ "$(cat "$workflow_calls")" = $'sudo -A dnf check-update --refresh\nsudo -A dnf upgrade --refresh -y\napply --ignore-role' ]
+  [ "$(cat "$workflow_calls")" = $'sudo dnf check-update --refresh\nsudo dnf upgrade --refresh -y\napply --ignore-role' ]
 fi
 
 machine_file="$(find "$backup/config/machines" -maxdepth 1 -name '*.yaml' -print -quit)"
