@@ -343,7 +343,7 @@ still install a matching package as a dependency. The existing
 
 ### What Is Synced
 
-* **DNF:** User-installed packages (`dnf repoquery --userinstalled`) and groups. Repositories (EPEL, CRB, COPRs, and third-party `.repo` references) are enabled before package installation; `rocky.repo` is never modified. Locally installed `.rpm` packages are recorded in `state/dnf/local-rpms-manifest.txt` for manual handling.
+* **DNF:** User-installed packages (`dnf repoquery --userinstalled`) and groups. Apply configures EPEL, CRB and exported COPRs, and adds missing third-party `.repo` files before installing packages. Existing repository files are never overwritten; Rocky and EPEL files are not copied from the backup. Review third-party repository URLs and signing settings before restoring: they are trusted when installed. Repository signing keys and locally installed RPMs are not restored automatically and may require manual setup. The Ansible preview lists packages but checks their availability only during apply, after repositories are configured.
 * **Flatpak:** Remotes, applications (with scope and origin), and per-app overrides (including Flatseal). Runtimes are omitted as they pull automatically. App data (`~/.var/app/<id>`) syncs only for IDs listed in `flatpak.sync_app_data`, excluding caches and OSTree directories.
 * **Snap:** Enabled by default for export when `snap` is present; not automatically replayed on apply. Set `sync.snap: false` to disable. *(Note: Snap strict confinement relies on AppArmor and may be degraded under Rocky's SELinux.)*
 * **VS Code:** Installed extension IDs (replayed sequentially; does not replace VS Code Settings Sync).
@@ -525,7 +525,7 @@ Add custom tasks under the `tasks:` section of `system/site.yml` using built-in 
 
 * **Git merge conflict on pull:** Both machines modified the same state file. Open the reported files in the backup repo, resolve the conflicts (lists are sorted to keep diffs minimal), commit, and re-run `make sync`.
 * **Systemd timer fails on `sudo`:** Scheduled runs use `sudo -n` to avoid hanging on password prompts. Run `make apply` interactively, or configure a scoped passwordless `sudo` policy for the Ansible commands after evaluating the security impact.
-* **Package no longer available in repos:** Ansible logs the error and continues where possible. Remove the package from the exporting machine or add it to `dnf.exclude_packages` on the receiving machine.
+* **Package no longer available in repos:** The DNF apply stops with an error. Verify the repository and signing keys, or exclude unavailable packages with `dnf.restore_exclude_packages` on the receiving machine.
 * **`chezmoi` or `ansible-core` missing from EPEL:** Verify availability with `dnf search chezmoi`. If EPEL 10.3 lags behind, install the official static binary from [chezmoi.io](https://www.chezmoi.io/).
 * **Unregistered machine error:** Run `make register-machine`, configure the generated YAML file, and re-run `make sync`.
 

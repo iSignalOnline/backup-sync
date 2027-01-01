@@ -33,8 +33,8 @@ if dnf copr list --enabled >/dev/null 2>&1; then
   dnf copr list --enabled 2>/dev/null | sort -u | write_file "$out/copr-enabled.txt" || true
 fi
 
-# Third-party .repo files as reference copies (GPG keys should come from
-# release packages on apply, not from copying key files around).
+# Third-party .repo files are added on apply only when the target is missing.
+# GPG keys should come from release packages, not copied key files.
 # rocky.repo / Rocky-*.repo are never copied or overwritten.
 if [ -d /etc/yum.repos.d ]; then
   for repo in /etc/yum.repos.d/*.repo; do

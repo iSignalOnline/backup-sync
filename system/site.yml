@@ -12,6 +12,7 @@
     state_dir: "{{ playbook_dir }}/../state"
     dnf_copr_file: "{{ state_dir }}/dnf/copr-enabled.txt"
     dnf_packages_file: "{{ state_dir }}/dnf/packages.txt"
+    dnf_repo_target_dir: /etc/yum.repos.d
     flatpak_apps_file: "{{ state_dir }}/flatpak/apps.txt"
     flatpak_remotes_file: "{{ state_dir }}/flatpak/remotes.txt"
     system_units_file: "{{ state_dir }}/system/units-system.txt"
@@ -31,15 +32,24 @@
       ansible.builtin.command: dnf config-manager --set-enabled crb
       register: crb
       changed_when: "'enabled' in crb.stdout"
-      failed_when: false
       when: sync.dnf | default(true)
+
+    - name: Add missing third-party repository files
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ dnf_repo_target_dir }}/{{ item | basename }}"
+        mode: '0644'
+        force: false
+      loop: "{{ lookup('ansible.builtin.fileglob', state_dir ~ '/dnf/repos.d/*.repo', wantlist=True) }}"
+      when:
+        - sync.dnf | default(true)
+        - item | basename is not match('(?i)^(rocky(?:-.*)?|epel.*)\\.repo$')
 
     - name: Enable exported COPRs
       ansible.builtin.command: "dnf copr enable -y {{ item }}"
       loop: "{{ (lookup('ansible.builtin.file', dnf_copr_file) if dnf_copr_file is exists else '').splitlines() | select | list }}"
       register: copr
       changed_when: "'enabled' in copr.stdout | lower"
-      failed_when: false
       when: sync.dnf | default(true)
 
     # ---------- DNF packages (additive) ----------
@@ -67,6 +77,16 @@
         - sync.dnf | default(true)
         - exported_packages | length > 0
         - packages_to_install | length > 0
+        - not ansible_check_mode
+
+    - name: Preview DNF package installation
+      ansible.builtin.debug:
+        msg: "Package availability will be checked during apply, after repositories are configured: {{ packages_to_install }}"
+      when:
+        - sync.dnf | default(true)
+        - exported_packages | length > 0
+        - packages_to_install | length > 0
+        - ansible_check_mode
 
     - name: Remove ONLY explicitly absent DNF packages
       ansible.builtin.dnf:
